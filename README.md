@@ -6,7 +6,7 @@ ACK/NACK, sliding-window retransmit), a fixed-point Q15 DSP pipeline, link-healt
 a versioned customer-facing C API driven by a Python host tool over UART. An STM32L4S5
 (Cortex-M4) Discovery board sits on the link as a bridge and wire-level fault injector.
 
-> Status: **Week 2 — link protocol done in simulation**; Week 1 board bring-up waits on UART v2 RTL. See [docs/PLAN.md](docs/PLAN.md).
+> Status: **Week 1 running on hardware** (FreeRTOS on NEORV32, Nexys A7, timing met at 100 MHz); **Week 2 link protocol done in simulation**, next is running it over the board's link pins. See [docs/PLAN.md](docs/PLAN.md).
 
 ## Repository layout
 
@@ -94,6 +94,29 @@ CLK100MHZ ─► NEORV32 rv32imc (64K IMEM / 64K DMEM, CLINT, UART0, GPIO)
   GHDL-converted NEORV32 in Icarus, passes the probe and loopback self-test, starts FreeRTOS, and
   echoes a 12-byte message (including 0x7E/0x7D/0x00/0xFF) through the interrupt-driven path.
 
+### Hardware bring-up (Nexys A7-100T)
+
+```bash
+cd hw/vivado && vivado -mode batch -source build.tcl     # synth/place/route, fails if WNS < 0
+vivado -mode batch -source program.tcl                   # JTAG, volatile
+make -C fw/app/boot exe                                  # -> neorv32_exe.bin
+```
+Upload through the NEORV32 bootloader at 19200 8N1 (`u`, send the `.bin` as binary, `e`); the
+app keeps the console at the same rate. Step-by-step with pass criteria: [hw/BRINGUP.md](hw/BRINGUP.md).
+
+| | |
+|---|---|
+| Implementation @ 100 MHz | 2,402 LUTs (3.8 %), 1,805 FFs (1.4 %), 34 BRAM tiles (25.2 %), 4 DSPs |
+| Timing | WNS +0.835 ns, WHS +0.035 ns, 0 failing endpoints; DRC 0 errors |
+| Firmware | 11,732 bytes (FreeRTOS V11.3.3 kernel + UART v2 driver + boot app) |
+| UART v2 self-tests | probe (ID `0x55410002`), 32-byte internal loopback, 625 kbaud link setup: all pass |
+| Sim vs silicon | loopback self-test 51,266 cycles on the board vs 51,254 in full-system simulation (0.02 %) |
+| Link pins | JA1↔JA2 jumpered, line idle: overrun / framing / overflow counters stay at 0 |
+
+<img src="docs/media/week1_hw_console.png" width="560" alt="Boot console on hardware"> <img src="docs/media/week1_board.jpg" width="360" alt="Nexys A7 running the SoC">
+
+Details and raw numbers: [results/week1_hw.md](results/week1_hw.md).
+
 ## Week 2 — data-link layer
 
 **Frame (v1)** — byte-stuffed between `0x7E` flags:
@@ -127,4 +150,9 @@ Go-Back-N that selective repeat would address.
 
 ## Results
 
-Measured numbers go here as each milestone lands (throughput, CPU load, DSP cycles). None yet.
+| Milestone | Measured | Where |
+|---|---|---|
+| Week 1 | 100 MHz closure (WNS +0.835 ns) at 3.8 % LUTs; FreeRTOS boots; loopback self-test within 12 cycles of simulation | [results/week1_hw.md](results/week1_hw.md) |
+| Week 2 | 85.7 % simulated goodput at W=8 (frame-overhead ceiling), 12.9 % at W=1 | [results/link_sim.md](results/link_sim.md) |
+
+Throughput on hardware, CPU load and DSP cycle counts are added as those milestones land.

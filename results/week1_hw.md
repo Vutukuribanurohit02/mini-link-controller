@@ -23,7 +23,7 @@ Timing: WNS +0.835 ns, WHS +0.035 ns, 0 failing endpoints of 5,384. DRC: 0 error
 
 - Firmware image: 11,732 bytes
 - Loopback self-test: 51,266 cycles on hardware vs 51,254 in full-system simulation (12 cycles, 0.02%)
-- Link pins idle (nothing on JA yet): all error counters 0
+- Link pins: JA1 (TX) jumpered to JA2 (RX), line idle, error counters stay at 0 (no traffic sent yet; Week 2 drives this loop)
 - LEDs: LED1 on (boot ok), LED0 blinking (FreeRTOS heartbeat task, toggles every 500 ms)
 
 ![Hardware boot console](../docs/media/week1_hw_console.png)
