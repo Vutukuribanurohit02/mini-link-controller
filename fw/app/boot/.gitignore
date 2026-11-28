@@ -1,0 +1,6 @@
+*.o
+*.elf
+*.bin
+*.asm
+neorv32_imem_image.vhd
+neorv32_exe.bin

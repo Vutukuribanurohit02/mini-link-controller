@@ -1,0 +1,37 @@
+# NEORV32 + FreeRTOS boot application for the Mini Link Controller.
+#   make exe          -> neorv32_exe.bin (upload with the NEORV32 bootloader over UART0)
+#   make SIM=1 image  -> neorv32_imem_image.vhd (IMEM image for full-system simulation)
+ROOT          := $(abspath ../../..)
+NEORV32_HOME  := $(ROOT)/third_party/neorv32
+FREERTOS_HOME := $(ROOT)/third_party/FreeRTOS-Kernel
+RISCV_PREFIX  ?= riscv-none-elf-
+
+APP_SRC = main.c $(ROOT)/fw/platform/neorv32/uart_v2.c
+APP_INC = -I . -I $(ROOT)/fw/platform/neorv32 -I $(ROOT)/fw/include
+ASM_INC = -I .
+
+# FreeRTOS kernel (static allocation only: no heap_x.c)
+APP_SRC += $(wildcard $(FREERTOS_HOME)/*.c)
+APP_INC += -I $(FREERTOS_HOME)/include
+APP_SRC += $(FREERTOS_HOME)/portable/GCC/RISC-V/port.c $(FREERTOS_HOME)/portable/GCC/RISC-V/portASM.S
+APP_INC += -I $(FREERTOS_HOME)/portable/GCC/RISC-V
+# NEORV32 chip-specific port extension header
+APP_INC += -I $(NEORV32_HOME)/sw/example/freeRTOS
+ASM_INC += -I $(NEORV32_HOME)/sw/example/freeRTOS
+
+# Must match hw/rtl/neorv32_mlc.vhd
+MARCH  = rv32imc_zicsr_zifencei_zicntr
+MABI   = ilp32
+EFFORT = -O2
+USER_FLAGS += -Wl,--defsym,__neorv32_rom_size=64k
+USER_FLAGS += -Wl,--defsym,__neorv32_rom_base=0x00000000
+USER_FLAGS += -Wl,--defsym,__neorv32_ram_size=64k
+USER_FLAGS += -Wl,--defsym,__neorv32_ram_base=0x80000000
+# NEORV32 headers need GNU inline asm; project modules are also built as strict C11 by CMake
+USER_FLAGS += -std=gnu11 -Wall -Wextra
+
+ifeq ($(SIM),1)
+USER_FLAGS += -DMLC_SIM
+endif
+
+include $(NEORV32_HOME)/sw/common/common.mk

@@ -42,6 +42,8 @@ jobs:
       - run: ctest --test-dir build/qemu --output-on-failure
       - name: Code size report
         run: riscv-none-elf-size build/qemu/libmlc_link.a | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build NEORV32 boot firmware (FreeRTOS + UART v2 driver)
+        run: make -C fw/app/boot exe
 
   static-analysis:
     name: cppcheck + MISRA addon

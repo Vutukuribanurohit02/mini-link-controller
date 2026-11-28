@@ -2,6 +2,7 @@
 #   make sim        - all simulations
 #   make sim-bridge - XBUS -> APB bridge
 #   make sim-uart   - UART/APB v2 against docs/uart_v2_spec.md
+#   make sim-soc    - full system: NEORV32 + bridge + UART v2 running fw/app/boot (~3 min)
 #                     (override UART_RTL to point at a work-in-progress copy)
 IVERILOG ?= iverilog
 UART_DIR ?= ext/fpga-portfolio/project1-uart/rtl
@@ -26,6 +27,9 @@ build/tb_uart_apb_v2.vvp: $(UART_RTL) tb/tb_uart_apb_v2.sv
 	mkdir -p build
 	$(IVERILOG) -g2012 -o $@ $^
 
+sim-soc:
+	./sim/run_soc_sim.sh
+
 clean:
 	rm -rf build
-.PHONY: sim sim-bridge sim-uart clean
+.PHONY: sim sim-bridge sim-uart sim-soc clean

@@ -6,7 +6,7 @@ ACK/NACK, sliding-window retransmit), a fixed-point Q15 DSP pipeline, link-healt
 a versioned customer-facing C API driven by a Python host tool over UART. An STM32L4S5
 (Cortex-M4) Discovery board sits on the link as a bridge and wire-level fault injector.
 
-> Status: **Milestone 0 — toolchain, CI and first link primitives.** See [docs/PLAN.md](docs/PLAN.md).
+> Status: **Week 1 — SoC integration in progress** (UART v2 RTL under development). See [docs/PLAN.md](docs/PLAN.md).
 
 ## Repository layout
 
@@ -16,9 +16,13 @@ fw/                 firmware (C11, CMake)
   src/link/         CRC-16/32, HDLC-style byte stuffing  (protocol engine in M2)
   src/dsp/          Q15 FIR + FFT (M3)
   src/health/       link statistics (M4)
-  platform/         qemu_virt/ (CI), neorv32/ (FPGA, M1), host/
+  platform/         qemu_virt/ (CI), neorv32/ (UART v2 driver), host/
+  app/boot/         FreeRTOS boot app: probe, loopback self-test, echo/stats/heartbeat tasks
   tests/unit/       Unity tests, built for host and for RV32 under QEMU
-hw/                 RTL: xbus2apb_bridge.sv, UART v2 testbench, Vivado project (M1)
+hw/                 RTL: mlc_top.sv, neorv32_mlc.vhd, xbus2apb_bridge.sv; testbenches
+  vivado/           build.tcl / program.tcl (non-project flow), Nexys A7 XDC
+  sim/              full-system sim: GHDL-converted NEORV32 + bridge + UART v2 + firmware
+  BRINGUP.md        step-by-step board bring-up with pass criteria
   ext/fpga-portfolio  submodule: Project 1 UART (v1 → v2 is developed there)
 host/               Python host tool (mlc_host): framing/CRC mirror, link client, CLI
 docs/               architecture/plan, UART v2 register spec, MISRA notes
@@ -67,6 +71,26 @@ CI (`.github/workflows/ci.yml`) runs all of the above plus `cppcheck` with the M
   `pslverr` → bus error, and APB phase rules.
 - **Host mirror:** the Python package implements the same CRC and framing and asserts the same
   vectors as the C tests, so host and firmware cannot drift silently.
+
+## Week 1 — SoC integration
+
+```
+CLK100MHZ ─► NEORV32 rv32imc (64K IMEM / 64K DMEM, CLINT, UART0, GPIO)
+               │ XBUS (Wishbone-style) ─► xbus2apb_bridge ─► APB3 ─► UART v2 @ 0xF000_0000 ─► Pmod JA
+               │ UART0 ◄─► USB-UART (console 115200, bootloader 19200)        └─ irq ─► CPU mei
+               └ GPIO ─► LED[7:0]
+```
+
+- **`neorv32_mlc.vhd`** fixes the processor configuration in one place with flat ports, so the
+  same entity goes into Vivado (mixed VHDL/SV) and through `ghdl synth` into a Verilog netlist.
+- **Interrupts:** this NEORV32 version has no XIRQ controller, so UART v2's level `irq` drives the
+  CPU machine-external interrupt directly; FreeRTOS dispatches it to `uart_v2_isr()`.
+- **Driver (`fw/platform/neorv32/uart_v2.c`):** ISR drains the RX FIFO in 16-byte batches into a
+  FreeRTOS stream buffer and refills the TX FIFO from another; counts overrun / framing / overflow
+  errors; 32-bit-only register access because the peripheral is APB3 (no PSTRB).
+- **Full-system simulation (`make -C hw sim-soc`):** the real firmware boots on the
+  GHDL-converted NEORV32 in Icarus, passes the probe and loopback self-test, starts FreeRTOS, and
+  echoes a 12-byte message (including 0x7E/0x7D/0x00/0xFF) through the interrupt-driven path.
 
 ## Results
 
