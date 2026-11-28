@@ -158,6 +158,7 @@ Go-Back-N that selective repeat would address.
 | Week 2 | 85.7 % simulated goodput at W=8 (frame-overhead ceiling), 12.9 % at W=1 | [results/link_sim.md](results/link_sim.md) |
 | Week 3 (hw, custom instr.) | Q15 DSP instructions added to the RISC-V core: FIR 2,686 → 619 cyc/sample (×4.3), FFT256 269k → 67k cyc (×4.0), bit-exact, 100k-vector hw/model check 0 mismatches, timing met (WNS +0.755 ns) | [results/week3_dsp.md](results/week3_dsp.md) |
 | Week 3 (hw) | Q15 DSP on NEORV32: FIR 31 taps 2,716 → 1,067 cyc/sample (×2.5, bit-exact, 90.6 dB); FFT256 266k → 208k cyc (×1.28, 63.8 dB vs NumPy); board = RTL sim cycle counts | [results/week3_dsp.md](results/week3_dsp.md) |
+| Week 2 (fix) | Table CRC (×6.5), RX irq threshold 8 (14× fewer interrupts), batched TX: link goodput 32.0 → 46.7 kB/s (+46 %, 94 % of the protocol ceiling), 0 errors | [results/week2_link_fix.md](results/week2_link_fix.md) |
 | Week 2 (profile) | Link plateau traced to the FPGA CPU (100 % busy, 48 % in the per-byte UART ISR); laptop CPU 20 %, USB path 100 % of line | [results/week2_profile.md](results/week2_profile.md) |
 | Week 2 (hw) | Go-Back-N link laptop↔STM32↔FPGA: 26,000 messages echoed, 0 errors incl. 3,618 injected byte faults; clean goodput 32 kB/s (51 %) plateau from W=3; best W under 0.1 % flips = 3 | [results/week2_link_hw.md](results/week2_link_hw.md) |
 | Week 2 (hw) | STM32 bridge: 1 MiB laptop→STM32→FPGA→STM32→laptop, 0 errors on every counter, 33.3 kB/s with 1 KiB in flight | [results/week2_bridge.md](results/week2_bridge.md) |
