@@ -18,20 +18,28 @@ NEORV32 `main` after v1.13.8, so `scripts/bootstrap.sh` pins a commit SHA until 
 ## 2. System architecture
 
 ```
- Laptop (Linux/WSL)                       Nexys A7 (XC7A100T)
- ┌─────────────────────┐   USB-UART   ┌──────────────────────────────────────────────┐
- │ console / bootloader│◄────────────►│ NEORV32 UART0 (console, bootloader upload)    │
- │                     │              │                                              │
- │ mlc host tool (Py)  │  Pmod JA +   │ NEORV32 rv32imc  ── XBUS ──► xbus2apb ──► APB │
- │  - link peer        │  USB-UART    │  IMEM 64K/DMEM 64K            │   UART/APB  │
- │  - fault injector   │◄────────────►│  CLINT (MTIME)                │  peripheral │
- │  - configure/monitor│  (link)      │  GPIO (LEDs), XIRQ (UART IRQ) │ @0xF0000000 │
- └─────────────────────┘              └──────────────────────────────────────────────┘
+ Laptop (Linux/WSL)          B-L4S5I-IOT01A (STM32L4S5, Cortex-M4F)        Nexys A7 (XC7A100T)
+ ┌──────────────────┐  ST-LINK  ┌──────────────────────────────┐ 3 wires ┌───────────────────────────────┐
+ │ mlc host tool    │◄─────────►│ USART1 (VCP)      UART4      │◄──────►│ Pmod JA ─ APB UART @0xF0000000 │
+ │  (Python)        │  USB CN7  │  bridge + wire-level fault   │ TX/RX/ │   ▲ xbus2apb ▲ XBUS             │
+ │                  │           │  injector  (Wk 2)            │  GND   │ NEORV32 rv32imc, FreeRTOS      │
+ │                  │           │  link endpoint, CMSIS-DSP    │ PA0/PA1│ IMEM/DMEM 64K, CLINT, GPIO,XIRQ│
+ │                  │           │  comparison  (Wk 5 stretch)  │ (D1/D0)│                                │
+ │ console/bootldr  │◄──────────────────── on-board USB-UART ─────────►│ NEORV32 UART0                  │
+ └──────────────────┘                                                  └───────────────────────────────┘
 ```
 
-Two UARTs: NEORV32's UART0 stays on the on-board USB-UART for the console and the bootloader;
-your APB UART carries the link, on a Pmod header to a 3.3 V USB-UART adapter (or to the ESP32-S3
-board as a second hardware node). The FT2232 on the Nexys A7 exposes only one UART channel.
+- **NEORV32 UART0** stays on the Nexys A7's own USB-UART for the console and bootloader uploads.
+- **The link** runs on your APB UART, routed to Pmod JA, wired to the STM32's Arduino D0/D1
+  (UART4, PA0/PA1): NEORV32 TX → STM32 RX, NEORV32 RX ← STM32 TX, common GND. Both sides are 3.3 V.
+- **STM32 role, Weeks 2–4:** a byte bridge between USART1 (laptop, through ST-LINK) and UART4 (FPGA),
+  with programmable fault injection on the wire (drop/corrupt bytes at a set rate, seeded). The
+  Python tool is the protocol peer, so all link logic is tested from the laptop.
+- **STM32 role, Week 5 stretch:** run the same `link/` and `dsp/` C code on Cortex-M4 as a second
+  embedded endpoint (RISC-V ↔ ARM link) and compare Q15 cycle counts: NEORV32 (RV32IMC) vs
+  Cortex-M4 with and without its DSP/SIMD instructions (CMSIS-DSP as the reference).
+- STM32 toolchain: xPack `arm-none-eabi-gcc` + CMake + STM32CubeL4 LL drivers; flash with
+  OpenOCD or STM32CubeProgrammer over the on-board ST-LINK.
 
 ### Firmware layering
 
@@ -69,10 +77,10 @@ Go-Back-N first (simple and testable), selective repeat as an optional upgrade.
 |---|---|---|
 | **0 (now)** | Repo, toolchain, CI, CRC + byte stuffing, XBUS→APB bridge RTL | Unit tests pass on host + QEMU; bridge TB passes |
 | **1** | NEORV32 + bridge + your UART on the Nexys A7; FreeRTOS blinky; UART driver (polled → IRQ via XIRQ) | Utilization + timing report at target clock; loopback at 115200 and 921600 baud with zero errors over N MB |
-| **2** | Data-link layer: header, ACK/NACK, timeout retransmit, Go-Back-N window; two-endpoint simulation with fault injection in CI; Python peer | Recovery tests pass for drop/corrupt/duplicate/reorder; goodput vs. window size in simulation |
+| **2** | Data-link layer: header, ACK/NACK, timeout retransmit, Go-Back-N window; two-endpoint simulation with fault injection in CI; Python peer; STM32 bridge + fault injector (interrupt/DMA ring buffers) | Recovery tests pass for drop/corrupt/duplicate/reorder; goodput vs. window size in simulation; bridge passes N MB with 0 errors when injection is off |
 | **3** | DSP: Q15 FIR equalizer + radix-2 FFT, reference then optimised; golden vectors from NumPy | SNR vs. float reference; cycles/sample and cycles/FFT before vs. after on hardware (`mcycle`) |
 | **4** [merge into 2–3] | `mlc_api.h` v1 (configure/manage/monitor, error codes, version check), health task, Python CLI | API unit tests; `mlc stats` shows live counters from the board |
-| **5** [trim] | HIL suite: pytest drives the board, injects 0–10 % frame corruption/drops, checks recovery; results tables; optional C++17 wrapper | Throughput vs. error rate, CPU load per task, DSP cycle tables in README |
+| **5** [trim] | HIL suite: pytest drives the board through the STM32 injector, 0–10 % corruption/drops, checks recovery; results tables; stretch: STM32 as link endpoint + Cortex-M4 vs RISC-V DSP comparison, C++17 wrapper | Throughput vs. error rate, CPU load per task, DSP cycle tables in README |
 
 Each milestone ends with: README section, measurements committed under `results/`, and resume
 bullets drafted only from what was built and measured that week.
@@ -85,7 +93,8 @@ bullets drafted only from what was built and measured that week.
 3. **Link simulation** — two protocol endpoints wired through an in-memory channel with a seeded
    fault injector (drop, bit-flip, duplicate, delay). Deterministic, runs in CI.
 4. **RTL unit sim** — Icarus, self-checking, with APB protocol assertions.
-5. **HIL** — Python host tool against the board, with host-side fault injection. Optional RTL
-   line-fault injector (APB-controlled LFSR bit flips on the link RX line) for a hardware angle.
+5. **HIL** — Python host tool against the board, with faults injected on the wire by the STM32
+   (rate and seed set from Python). Optional RTL line-fault injector (APB-controlled LFSR bit flips
+   on the link RX line) for a hardware angle.
 
 Cycle counts are measured on the FPGA only: QEMU does not model timing.

@@ -3,7 +3,8 @@
 A small data-center-style link controller on an FPGA: a NEORV32 RISC-V soft core on a Digilent
 Nexys A7 runs FreeRTOS firmware in C11 with a data-link-layer protocol (byte-stuffed framing, CRC,
 ACK/NACK, sliding-window retransmit), a fixed-point Q15 DSP pipeline, link-health monitoring, and
-a versioned customer-facing C API driven by a Python host tool over UART.
+a versioned customer-facing C API driven by a Python host tool over UART. An STM32L4S5
+(Cortex-M4) Discovery board sits on the link as a bridge and wire-level fault injector.
 
 > Status: **Milestone 0 — toolchain, CI and first link primitives.** See [docs/PLAN.md](docs/PLAN.md).
 
