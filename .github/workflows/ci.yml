@@ -17,6 +17,11 @@ jobs:
       - run: cmake -S fw -B build/host -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build/host -j
       - run: ctest --test-dir build/host --output-on-failure
+      - name: Link goodput sweep (simulation) -> job summary
+        run: |
+          cmake -S fw -B build/rel -DCMAKE_BUILD_TYPE=Release -DMLC_SANITIZE=OFF
+          cmake --build build/rel --target link_sweep
+          build/rel/link_sweep | tee -a "$GITHUB_STEP_SUMMARY"
 
   firmware-qemu:
     name: Unit tests (RV32IMC under QEMU)

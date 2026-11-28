@@ -22,7 +22,7 @@ set(MLC_WARNINGS
     -Wswitch-default -Wswitch-enum -fno-common)
 
 # ---- Project libraries -------------------------------------------------------
-add_library(mlc_link STATIC src/link/mlc_crc.c src/link/mlc_stuff.c)
+add_library(mlc_link STATIC src/link/mlc_crc.c src/link/mlc_stuff.c src/link/mlc_frame.c src/link/mlc_link.c)
 target_include_directories(mlc_link PUBLIC include src/link)
 target_compile_options(mlc_link PRIVATE ${MLC_WARNINGS})
 
@@ -32,8 +32,13 @@ target_include_directories(unity PUBLIC ${TP}/Unity/src tests)
 target_compile_definitions(unity PUBLIC UNITY_INCLUDE_CONFIG_H)
 
 # ---- Target-specific setup ---------------------------------------------------
+option(MLC_SANITIZE "Host builds: AddressSanitizer + UBSan" ON)
 if(MLC_TARGET STREQUAL "host")
-    set(MLC_SAN -fsanitize=address,undefined -fno-omit-frame-pointer)
+    if(MLC_SANITIZE)
+        set(MLC_SAN -fsanitize=address,undefined -fno-omit-frame-pointer)
+    else()
+        set(MLC_SAN "")
+    endif()
     target_compile_options(mlc_link PRIVATE ${MLC_SAN})
     set(MLC_TEST_LINK ${MLC_SAN})
 elseif(MLC_TARGET STREQUAL "qemu")
@@ -50,12 +55,21 @@ else()
     message(FATAL_ERROR "Unknown MLC_TARGET '${MLC_TARGET}'")
 endif()
 
+# ---- Link simulator (test support, also used by tools/link_sweep) -----------
+add_library(link_sim STATIC tests/sim/link_sim.c)
+target_include_directories(link_sim PUBLIC tests/sim)
+target_link_libraries(link_sim PUBLIC mlc_link)
+target_compile_options(link_sim PRIVATE ${MLC_WARNINGS})
+if(MLC_TARGET STREQUAL "host")
+    target_compile_options(link_sim PRIVATE ${MLC_SAN})
+endif()
+
 # ---- Unit tests --------------------------------------------------------------
 enable_testing()
 function(mlc_add_test name)
     add_executable(${name} tests/unit/${name}.c)
     target_compile_options(${name} PRIVATE ${MLC_WARNINGS} -Wno-missing-prototypes)
-    target_link_libraries(${name} PRIVATE mlc_link unity ${MLC_TEST_LINK})
+    target_link_libraries(${name} PRIVATE mlc_link link_sim unity ${MLC_TEST_LINK})
     if(MLC_TARGET STREQUAL "host")
         target_compile_options(${name} PRIVATE ${MLC_SAN})
         add_test(NAME ${name} COMMAND ${name})
@@ -63,9 +77,17 @@ function(mlc_add_test name)
         add_test(NAME ${name}
                  COMMAND ${QEMU} -machine virt -cpu rv32 -m 16M -nographic -bios none
                          -monitor none -serial stdio -kernel $<TARGET_FILE:${name}>)
-        set_tests_properties(${name} PROPERTIES TIMEOUT 30)
+        set_tests_properties(${name} PROPERTIES TIMEOUT 300)
     endif()
 endfunction()
 
 mlc_add_test(test_crc)
 mlc_add_test(test_stuff)
+mlc_add_test(test_frame)
+mlc_add_test(test_link)
+
+# ---- Tools (host only) -------------------------------------------------------
+if(MLC_TARGET STREQUAL "host")
+    add_executable(link_sweep tools/link_sweep.c)
+    target_link_libraries(link_sweep PRIVATE link_sim ${MLC_SAN})
+endif()

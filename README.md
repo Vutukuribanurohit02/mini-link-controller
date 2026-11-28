@@ -6,19 +6,21 @@ ACK/NACK, sliding-window retransmit), a fixed-point Q15 DSP pipeline, link-healt
 a versioned customer-facing C API driven by a Python host tool over UART. An STM32L4S5
 (Cortex-M4) Discovery board sits on the link as a bridge and wire-level fault injector.
 
-> Status: **Week 1 — SoC integration in progress** (UART v2 RTL under development). See [docs/PLAN.md](docs/PLAN.md).
+> Status: **Week 2 — link protocol done in simulation**; Week 1 board bring-up waits on UART v2 RTL. See [docs/PLAN.md](docs/PLAN.md).
 
 ## Repository layout
 
 ```
 fw/                 firmware (C11, CMake)
   include/mlc/      public headers: status codes, API version (mlc_api.h arrives in M4)
-  src/link/         CRC-16/32, HDLC-style byte stuffing  (protocol engine in M2)
+  src/link/         CRC-16/32, byte stuffing, frame codec, Go-Back-N engine (mlc_link)
   src/dsp/          Q15 FIR + FFT (M3)
   src/health/       link statistics (M4)
   platform/         qemu_virt/ (CI), neorv32/ (UART v2 driver), host/
   app/boot/         FreeRTOS boot app: probe, loopback self-test, echo/stats/heartbeat tasks
   tests/unit/       Unity tests, built for host and for RV32 under QEMU
+  tests/sim/        deterministic two-endpoint link simulator with fault injection
+  tools/            link_sweep: simulated goodput vs window and channel quality
 hw/                 RTL: mlc_top.sv, neorv32_mlc.vhd, xbus2apb_bridge.sv; testbenches
   vivado/           build.tcl / program.tcl (non-project flow), Nexys A7 XDC
   sim/              full-system sim: GHDL-converted NEORV32 + bridge + UART v2 + firmware
@@ -91,6 +93,37 @@ CLK100MHZ ─► NEORV32 rv32imc (64K IMEM / 64K DMEM, CLINT, UART0, GPIO)
 - **Full-system simulation (`make -C hw sim-soc`):** the real firmware boots on the
   GHDL-converted NEORV32 in Icarus, passes the probe and loopback self-test, starts FreeRTOS, and
   echoes a 12-byte message (including 0x7E/0x7D/0x00/0xFF) through the interrupt-driven path.
+
+## Week 2 — data-link layer
+
+**Frame (v1)** — byte-stuffed between `0x7E` flags:
+`ver:4|type:4 · seq · ack · len · payload[0..64] · FCS (CRC-16 or CRC-32, LE)`.
+Types DATA / ACK / NACK / CTRL. Decode checks the FCS first, then version, type and the length
+field against the actual frame size.
+
+**ARQ: Go-Back-N** (`fw/src/link/mlc_link.c`, 1.3 KB on RV32IMC, no RTOS or hardware dependencies):
+- 8-bit sequence numbers, window 1–8, cumulative ACKs; every frame also piggybacks the sender's ACK.
+- A gap (out-of-order DATA or a CRC failure) triggers **one** NACK per gap; the peer resends from
+  the gap immediately instead of waiting for the timeout.
+- Retransmit timeout with exponential backoff (×2, capped at ×8), reset on progress; RTT samples
+  only from frames sent once (Karn's rule).
+- Duplicates (lost ACK) are re-ACKed, never delivered twice.
+
+**Verification**
+- Two-endpoint simulator (`fw/tests/sim`) models a UART line: line rate, latency, per-byte bit
+  flips and whole-frame drops from a seeded PRNG. The receiver checks every message's index,
+  length and content, so a duplicate, gap, reorder or undetected corruption fails the test.
+- `test_link` runs clean, bidirectional, bit-error, frame-drop, ACK-loss-only, every window ×
+  both FCS modes, and an 8-seed harsh channel (0.5 % byte flips + 10 % frame drops) — on the host
+  with ASan/UBSan and on RV32 under QEMU.
+- Mutation check: 10 deliberately planted protocol bugs (accepting out-of-order frames, skipping
+  the FCS, ignoring NACKs or piggybacked ACKs, ACKs outside the window, NACK storms, no backoff,
+  …) — each one makes the suite fail.
+
+**Simulated goodput** (full table: [results/link_sim.md](results/link_sim.md)): 85.7 % of the
+625 kbaud line on a clean channel with W=8, which is the frame-overhead ceiling (64/74.6 bytes);
+W=1 reaches 12.9 %. With 1e-3 per-byte errors W=8 drops to 49 %, the expected weakness of
+Go-Back-N that selective repeat would address.
 
 ## Results
 

@@ -14,5 +14,5 @@ House rules:
 
 | Rule | Where | Justification |
 |---|---|---|
-| 8.7 (external linkage used in one TU) | link library API | Functions are the public library interface; they gain more callers as tasks are added. Re-evaluate at M4. |
+| 8.7 (external linkage used in one TU) | link library API (crc, stuff, frame, link) | Functions are the public library interface; they gain more callers as tasks are added. Re-evaluate at M4. |
 | 2.5 (unused macro) | `MLC_STUFF_MAX_ENCODED` | Part of the public buffer-sizing contract, used by callers and tests outside the analysed TU. |
