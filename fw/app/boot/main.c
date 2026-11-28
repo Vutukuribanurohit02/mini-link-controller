@@ -245,7 +245,7 @@ static void console_task(void *arg)
         if ((NEORV32_UART0->CTRL & (1U << UART_CTRL_RX_EMPTY)) == 0U)
         {
             const char c = (char)(NEORV32_UART0->DATA & 0xFFU);
-            if (c == 'l')      { s_link_req = 1U; }
+            if ((c == 'l') || (c == 'L')) { s_link_req = 1U; }
             else if (c == 'x') { s_link_req = 2U; }
             else if (s_link_mode != 0U) { neorv32_uart0_printf("link mode: keys l = restart, x = exit, s = stats on/off\n"); }
             else if (c == 'w') { neorv32_uart0_printf("wire test: 1 x %u bytes...\n", WIRE_LEN);    s_wire_rounds = 1U; }
@@ -253,7 +253,7 @@ static void console_task(void *arg)
             else if (c == 'M') { neorv32_uart0_printf("wire test: 4096 x %u bytes (1 MiB)...\n", WIRE_LEN); s_wire_rounds = 4096U; }
             else if (c == 'b') { s_baud_req = (s_link_baud == LINK_BAUD) ? 115200U : LINK_BAUD; }
             else if (c == 's') { s_stats_on ^= 1U; }
-            else               { neorv32_uart0_printf("keys: w = wire test, W = 256 KB soak, M = 1 MiB soak, b = link baud 625000/115200, l = link mode, s = stats on/off\n"); }
+            else               { neorv32_uart0_printf("key 0x%x not used. keys: w = wire test, W = 256 KB soak, M = 1 MiB soak, b = link baud 625000/115200, l = link mode, s = stats on/off\n", (uint32_t)(uint8_t)c); }
         }
     }
 }
