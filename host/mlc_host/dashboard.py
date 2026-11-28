@@ -33,7 +33,7 @@ class Monitor(threading.Thread):
         self.flip_ppm = 0
         self.error: Optional[str] = None
         self.info: Dict[str, object] = {}
-        self._stop = threading.Event()
+        self._stop_evt = threading.Event()
         self.ready = threading.Event()
 
     # ---- control (any thread) ----
@@ -41,7 +41,7 @@ class Monitor(threading.Thread):
         self.cmds.put(cmd)
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stop_evt.set()
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -74,7 +74,7 @@ class Monitor(threading.Thread):
             seq, echoed, t_next = 0, 0, time.monotonic() + self.period
             prev = ep.stats()
             b_prev = self.br.stats()
-            while not self._stop.is_set():
+            while not self._stop_evt.is_set():
                 while not self.cmds.empty():
                     self._apply(ep, self.cmds.get())
                 while self.load and ep.link.window_free() > 0:
