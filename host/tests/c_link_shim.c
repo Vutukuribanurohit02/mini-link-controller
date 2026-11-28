@@ -36,6 +36,7 @@ int    shim_send(shim_t *s, const uint8_t *p, size_t n, unsigned now) { return m
 void   shim_rx(shim_t *s, const uint8_t *p, size_t n, unsigned now) { mlc_link_rx_bytes(&s->l, p, n, now); }
 void   shim_poll(shim_t *s, unsigned now) { mlc_link_poll(&s->l, now); }
 void   shim_ctrl(shim_t *s) { mlc_link_send_ctrl(&s->l); }
+void   shim_pause(shim_t *s, int p) { mlc_link_set_rx_paused(&s->l, p); }
 void   shim_reset(shim_t *s) { mlc_link_send_reset(&s->l); }
 int    shim_reset_acked(shim_t *s) { return mlc_link_reset_acked(&s->l); }
 size_t shim_take_tx(shim_t *s, uint8_t *dst, size_t cap)

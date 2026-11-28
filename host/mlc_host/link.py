@@ -35,6 +35,7 @@ class LinkStats:
     timeouts: int = 0
     tx_ctrl: int = 0
     rx_ctrl: int = 0
+    rx_busy: int = 0
     rtt_samples: List[int] = field(default_factory=list)
 
 
@@ -57,6 +58,7 @@ class Link:
         self.rx_expected = 0
         self.nack_sent = False
         self.reset_acked = False
+        self.rx_paused = False
         self.deframer = Deframer(fr.MAX_RAW)
         self.stats = LinkStats()
 
@@ -108,7 +110,9 @@ class Link:
 
     def _handle_data(self, f: fr.Frame) -> None:
         behind = (self.rx_expected - f.seq) & 0xFF
-        if f.seq == self.rx_expected:
+        if f.seq == self.rx_expected and self.rx_paused:
+            self.stats.rx_busy += 1            # no ACK: the peer keeps it and resends
+        elif f.seq == self.rx_expected:
             self.rx_expected = (self.rx_expected + 1) & 0xFF
             self.nack_sent = False
             self.stats.rx_delivered += 1

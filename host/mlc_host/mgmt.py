@@ -29,7 +29,7 @@ OP_RESPONSE = 0x80
 STAT_NAMES = ["tx_data", "tx_retx", "tx_ack", "tx_nack", "rx_frames", "rx_delivered", "rx_dup",
               "rx_out_of_order", "rx_crc_err", "rx_bad_frame", "rx_abort", "rx_ack", "rx_nack",
               "timeouts", "rtt_min_ms", "rtt_max_ms", "rtt_sum_ms", "rtt_samples", "tx_ctrl", "rx_ctrl",
-              "msg_sent", "msg_received", "msg_dropped", "health_changes"]
+              "rx_busy", "msg_sent", "msg_received", "msg_dropped", "health_changes"]
 
 HEALTH_NAMES = {0: "DOWN", 1: "DEGRADED", 2: "UP"}
 HEALTH_FIELDS = ["period_ms", "frames_ok", "frames_bad", "frame_err_ppm", "retx_ppm", "rtt_avg_ms",

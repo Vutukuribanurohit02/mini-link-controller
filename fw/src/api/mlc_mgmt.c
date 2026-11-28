@@ -55,7 +55,8 @@ static void stats_array(const mlc_stats_t *s, uint32_t v[MLC_MGMT_STATS_COUNT])
     v[8]  = k->rx_crc_err;   v[9]  = k->rx_bad_frame;    v[10] = k->rx_abort;    v[11] = k->rx_ack;
     v[12] = k->rx_nack;      v[13] = k->timeouts;        v[14] = k->rtt_min_ms;  v[15] = k->rtt_max_ms;
     v[16] = k->rtt_sum_ms;   v[17] = k->rtt_samples;     v[18] = k->tx_ctrl;     v[19] = k->rx_ctrl;
-    v[20] = s->msg_sent;     v[21] = s->msg_received;    v[22] = s->msg_dropped; v[23] = s->health_changes;
+    v[20] = k->rx_busy;
+    v[21] = s->msg_sent;     v[22] = s->msg_received;    v[23] = s->msg_dropped; v[24] = s->health_changes;
 }
 
 size_t mlc_mgmt_handle(mlc_handle_t *h, const uint8_t *req, size_t len, uint8_t *resp, size_t cap)

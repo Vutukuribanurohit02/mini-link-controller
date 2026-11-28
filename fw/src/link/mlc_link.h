@@ -68,6 +68,7 @@ typedef struct
     uint32_t rtt_samples;
     uint32_t tx_ctrl;          /**< CTRL frames sent (keepalives) */
     uint32_t rx_ctrl;          /**< CTRL frames received */
+    uint32_t rx_busy;          /**< in-order DATA refused (not ACKed) while the receiver was full */
 } mlc_link_stats_t;
 
 typedef struct
@@ -95,6 +96,7 @@ typedef struct
     uint8_t              rx_expected;
     uint8_t              nack_sent;
     uint8_t              reset_acked;  /**< set when the peer answered our RESET */
+    uint8_t              rx_paused;    /**< receiver full: in-order DATA is refused, not ACKed */
     mlc_deframer_t       deframer;
     uint8_t              rx_raw[MLC_FRAME_MAX_RAW];
     mlc_link_stats_t     stats;
@@ -125,6 +127,10 @@ int  mlc_link_reset_acked(const mlc_link_t *l);
 /** Change the send window (1..MLC_LINK_MAX_WINDOW) at any time; frames already in flight beyond a
  *  smaller window simply drain. @return MLC_OK, MLC_E_NULL or MLC_E_ARG. */
 mlc_status_t mlc_link_set_window(mlc_link_t *l, uint8_t window);
+
+/** Receive flow control. While paused, in-order DATA is neither delivered nor ACKed, so the peer
+ *  keeps it and retransmits later; nothing is lost when the application's buffer is full. */
+void mlc_link_set_rx_paused(mlc_link_t *l, int paused);
 
 /** Free slots in the send window. */
 uint32_t mlc_link_window_free(const mlc_link_t *l);

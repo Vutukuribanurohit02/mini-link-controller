@@ -22,6 +22,9 @@
  *       while (mlc_recv(&link, msg, sizeof msg, &len) == MLC_OK) { ... }
  *   }
  *   mlc_send(&link, data, len);                    // any task
+ *
+ * Flow control: when the receive queue is full, new in-order frames are not acknowledged, so the
+ * peer keeps them and retransmits. A slow reader slows the peer down; no message is lost.
  *   mlc_get_health(&link, &health);                // any task
  * @endcode
  *
@@ -87,7 +90,8 @@ typedef struct
     mlc_link_stats_t link;          /**< data-link counters (frames, CRC errors, retransmits, RTT) */
     uint32_t msg_sent;              /**< messages accepted by mlc_send() */
     uint32_t msg_received;          /**< messages delivered into the receive queue */
-    uint32_t msg_dropped;           /**< delivered while the receive queue was full (lost) */
+    uint32_t msg_dropped;           /**< lost because the receive queue was full; stays 0 because a
+                                         full queue pauses the link (link.rx_busy counts refusals) */
     uint32_t health_changes;        /**< health state transitions */
 } mlc_stats_t;
 

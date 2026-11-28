@@ -104,7 +104,11 @@ static void request_resend(mlc_link_t *l)
 
 static void handle_data(mlc_link_t *l, const mlc_frame_t *f)
 {
-    if (f->seq == l->rx_expected)
+    if ((f->seq == l->rx_expected) && (l->rx_paused != 0U))
+    {
+        l->stats.rx_busy++;                        /* no ACK: the peer keeps it and resends */
+    }
+    else if (f->seq == l->rx_expected)
     {
         l->rx_expected++;
         l->nack_sent = 0U;
@@ -230,6 +234,7 @@ mlc_status_t mlc_link_init(mlc_link_t *l, const mlc_link_cfg_t *cfg,
         l->rx_expected = 0U;
         l->nack_sent   = 0U;
         l->reset_acked = 0U;
+        l->rx_paused   = 0U;
         l->stats       = (mlc_link_stats_t){ 0 };
         st = mlc_deframer_init(&l->deframer, l->rx_raw, sizeof l->rx_raw);
     }
@@ -335,6 +340,14 @@ void mlc_link_send_reset(mlc_link_t *l)
         l->reset_acked = 0U;
         send_frame(l, (uint8_t)MLC_FT_CTRL, 0U, code, 1U);
         l->stats.tx_ctrl++;
+    }
+}
+
+void mlc_link_set_rx_paused(mlc_link_t *l, int paused)
+{
+    if (l != NULL)
+    {
+        l->rx_paused = (paused != 0) ? 1U : 0U;
     }
 }
 

@@ -57,6 +57,34 @@ line up with the 8-byte boundaries.
 `uart_v2_read` now waits in one-tick slices and drains the FIFO after each one. A tail is
 therefore picked up within 1 ms, and a non-blocking read behaves as before.
 
-## On the board
+## On the board (first run, 2026-11-28)
 
-(pending: steps in [hw/BRINGUP.md](../hw/BRINGUP.md) section 7)
+| Check | Result |
+|---|---|
+| `status` | API 1.0.0, window 8, health UP |
+| `config --window 4` / `--window 9` | applied / refused with `E_ARG`, window stays 4 |
+| `health --watch 20 --load` | about 1,470 frames/s per second-period, 0 bad frames, RTT 5 ms, UP for all 20 s; bridge 1.18 MB each way with 0 flips / drops / overruns |
+| No laptop connected | board goes from UP to DOWN after about 2 s, sends 2 keepalives per second |
+| 0.3 % injected bit flips | DEGRADED in every period (12 - 33 % bad frames); back to UP with 0 errors once faults are off |
+| New session per CLI run | 5+ separate runs with no restart of link mode on the board |
+
+### Bug found on the board: messages lost behind a full receive queue
+
+In the fault run, the board reported `drops 2` and `drops 17`. Its 32-message receive queue had
+filled while its echo replies were held up behind retransmissions. The link had already ACKed
+those messages, so they were lost for good.
+
+**Fix: receive flow control.**
+- When the queue is full, the API pauses the link (`mlc_link_set_rx_paused`).
+- While paused, in-order DATA is neither delivered nor ACKed. The sender keeps it and retransmits.
+- `mlc_recv` un-pauses the link.
+- A new counter, `rx_busy`, counts the refused frames.
+
+The C and Python engines are fuzzed against each other with pause toggled at random.
+
+**Tests added:**
+- `test_full_queue_pauses_link_without_loss` (Unity): every message arrives in order after the
+  reader catches up, with 0 dropped.
+- A Python test that reproduces the board scenario: 0.3 % flips, board window 2, host window 8,
+  400 messages, every echo checked. Without the fix this test fails (messages lost); with it,
+  all 400 messages come back in order.

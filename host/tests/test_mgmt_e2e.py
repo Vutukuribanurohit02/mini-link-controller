@@ -111,7 +111,7 @@ def test_connect_version_config_stats_health(devlib):
     for i in range(30):                          # data channel: echoed
         ep.send(bytes([mgmt.CHAN_DATA, i]) + b"x" * 20)
     s = ep.stats()
-    assert len(s) == 24
+    assert len(s) == 25
     assert s["msg_received"] >= 30 + 5 and s["msg_dropped"] == 0
     h = ep.health()
     assert h.state == "UP" and h.frames_bad == 0
@@ -153,6 +153,33 @@ def test_management_survives_bit_errors(devlib):
     ep.connect(timeout_s=5)
     for _ in range(20):
         assert ep.version()["major"] == 1
-        assert len(ep.stats()) == 24
+        assert len(ep.stats()) == 25
     s = ep.stats()
     assert s["rx_crc_err"] + s["rx_bad_frame"] + s["rx_abort"] > 0     # errors happened and were recovered
+
+
+def test_no_message_lost_when_board_replies_are_stuck(devlib):
+    """The board-run case: noisy line, board window 2, host keeps 8 in flight. The board's echo
+    replies queue up behind retransmissions; its receive queue must pause the link, not drop."""
+    b = Board(devlib, flip=0.003, seed=9)
+    ep = b.endpoint()
+    ep.connect(timeout_s=5)
+    cfg = ep.get_config()
+    cfg.window = 2
+    ep.set_config(cfg)
+    n, got = 400, []
+    sent = 0
+    while len(got) < n:
+        while sent < n and ep.link.window_free() > 0:
+            ep.link.send(bytes([mgmt.CHAN_DATA]) + sent.to_bytes(4, "little") + bytes(40), ep.now())
+            sent += 1
+        if not ep.pump():
+            b.idle()
+        while ep.rx:
+            m = ep.rx.pop(0)
+            if m[0] == mgmt.CHAN_DATA:
+                got.append(int.from_bytes(m[1:5], "little"))
+        assert b.t < 600, f"stalled at {len(got)}/{n}"
+    assert got == list(range(n))
+    s = ep.stats()
+    assert s["msg_dropped"] == 0 and s["rx_crc_err"] > 0

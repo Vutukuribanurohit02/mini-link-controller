@@ -69,6 +69,10 @@ static void on_deliver(void *ctx, const uint8_t *payload, size_t len)
         h->qlen[i] = (uint8_t)len;
         h->qhead++;
         h->stats.msg_received++;
+        if ((h->qhead - h->qtail) >= MLC_RXQ_DEPTH)
+        {
+            mlc_link_set_rx_paused(&h->link, 1);    /* full: refuse (don't ACK) until mlc_recv */
+        }
     }
     else
     {
@@ -358,6 +362,7 @@ mlc_status_t mlc_recv(mlc_handle_t *h, uint8_t *buf, size_t cap, size_t *len)
                     buf[k] = h->q[i][k];
                 }
                 h->qtail++;
+                mlc_link_set_rx_paused(&h->link, 0);
             }
         }
         unlock(h);

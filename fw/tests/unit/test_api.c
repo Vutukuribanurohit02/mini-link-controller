@@ -303,24 +303,38 @@ static void test_bit_errors_degrade_then_clear(void)
     TEST_ASSERT_EQUAL(MLC_HEALTH_UP, state(&g_a));
 }
 
-static void test_queue_overflow_counts_drops_and_degrades(void)
+static void test_full_queue_pauses_link_without_loss(void)
 {
     mlc_config_t c = defaults();
     mlc_stats_t  s;
-    const uint8_t p[2] = { 7, 7 };
+    uint8_t      m[MLC_MAX_MESSAGE];
+    size_t       n;
+    uint32_t     sent = 0U;
     open_pair(&c);
-    for (uint32_t i = 0U; i < MLC_RXQ_DEPTH + 5U; i++)  /* receiver never reads */
+    for (uint32_t t = 0U; (t < 3000U) && (sent < (MLC_RXQ_DEPTH + 20U)); t++)   /* receiver never reads */
     {
-        while (mlc_send(&g_a, p, sizeof p) == MLC_E_NOSPACE) { run(1U, NULL); }
+        const uint8_t p[2] = { (uint8_t)sent, 7U };
+        if (mlc_send(&g_a, p, sizeof p) == MLC_OK) { sent++; }
+        run(1U, NULL);
     }
-    run(1100U, NULL);
+    TEST_ASSERT_EQUAL(MLC_RXQ_DEPTH + c.window, sent);   /* sender stalls: 32 queued + one window held */
+    TEST_ASSERT_EQUAL(0U, mlc_send_space(&g_a));
     TEST_ASSERT_EQUAL(MLC_OK, mlc_get_stats(&g_b, &s));
     TEST_ASSERT_EQUAL(MLC_RXQ_DEPTH, s.msg_received);
-    TEST_ASSERT_EQUAL(5U, s.msg_dropped);
-    TEST_ASSERT_EQUAL(MLC_HEALTH_DEGRADED, state(&g_b));
-    TEST_ASSERT_EQUAL(MLC_OK, mlc_reset_stats(&g_b));
+    TEST_ASSERT_EQUAL(0U, s.msg_dropped);
+    TEST_ASSERT_GREATER_THAN(0U, s.link.rx_busy);
+    TEST_ASSERT_EQUAL(MLC_HEALTH_UP, state(&g_b));       /* busy is flow control, not a fault */
+    for (uint32_t i = 0U; i < sent; i++)                 /* reader catches up: every message, in order */
+    {
+        uint32_t guard = 0U;
+        while ((mlc_recv(&g_b, m, sizeof m, &n) != MLC_OK) && (guard < 5000U)) { run(1U, NULL); guard++; }
+        TEST_ASSERT_EQUAL(2U, n);
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)i, m[0]);
+    }
     TEST_ASSERT_EQUAL(MLC_OK, mlc_get_stats(&g_b, &s));
     TEST_ASSERT_EQUAL(0U, s.msg_dropped);
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_reset_stats(&g_b));
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_get_stats(&g_b, &s));
     TEST_ASSERT_EQUAL(0U, s.link.rx_frames);
 }
 
@@ -391,8 +405,8 @@ static void test_mgmt_requests(void)
     TEST_ASSERT_EQUAL(5U, rd32(&r[7 + (4 * 5)]));         /* rx_delivered */
     const uint8_t st1[4] = { MLC_CHAN_MGMT, MLC_OP_GET_STATS, 2U, 1U };
     n = mgmt(st1, sizeof st1, r);
-    TEST_ASSERT_EQUAL(4U + 3U + (10U * 4U), n);
-    TEST_ASSERT_EQUAL(5U, rd32(&r[7 + (4 * (21 - 14))])); /* msg_received */
+    TEST_ASSERT_EQUAL(4U + 3U + (11U * 4U), n);
+    TEST_ASSERT_EQUAL(5U, rd32(&r[7 + (4 * (22 - 14))])); /* msg_received */
     const uint8_t st2[4] = { MLC_CHAN_MGMT, MLC_OP_GET_STATS, 3U, 2U };
     n = mgmt(st2, sizeof st2, r);
     TEST_ASSERT_EQUAL(4U, n);
@@ -494,7 +508,7 @@ int main(void)
     RUN_TEST(test_no_keepalive_goes_down);
     RUN_TEST(test_cut_wire_down_then_recovers);
     RUN_TEST(test_bit_errors_degrade_then_clear);
-    RUN_TEST(test_queue_overflow_counts_drops_and_degrades);
+    RUN_TEST(test_full_queue_pauses_link_without_loss);
     RUN_TEST(test_set_config_window_and_fcs_rule);
     RUN_TEST(test_mgmt_requests);
     RUN_TEST(test_device_app_echo_and_mgmt_over_the_link);

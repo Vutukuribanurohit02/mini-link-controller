@@ -43,7 +43,7 @@
 #define MLC_OP_RESET_STATS   (0x06U)
 #define MLC_OP_RESPONSE      (0x80U)
 
-#define MLC_MGMT_STATS_COUNT     (24U)  /**< 20 link counters + 4 API counters */
+#define MLC_MGMT_STATS_COUNT     (25U)  /**< 21 link counters + 4 API counters */
 #define MLC_MGMT_STATS_PER_PAGE  (14U)
 #define MLC_MGMT_CONFIG_LEN      (26U)
 

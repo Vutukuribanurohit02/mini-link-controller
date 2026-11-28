@@ -42,16 +42,17 @@ def clib():
         getattr(lib, name).restype = ctypes.c_size_t
     lib.shim_free.argtypes = [ctypes.c_void_p]
     lib.shim_stats.argtypes = [ctypes.c_void_p]
-    lib.shim_stats.restype = ctypes.POINTER(ctypes.c_uint32 * 20)
+    lib.shim_stats.restype = ctypes.POINTER(ctypes.c_uint32 * 21)
     lib.shim_ctrl.argtypes = [ctypes.c_void_p]
     lib.shim_reset.argtypes = [ctypes.c_void_p]
+    lib.shim_pause.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.shim_reset_acked.argtypes = [ctypes.c_void_p]
     return lib
 
 
 STAT_NAMES = ["tx_data", "tx_retx", "tx_ack", "tx_nack", "rx_frames", "rx_delivered", "rx_dup",
               "rx_out_of_order", "rx_crc_err", "rx_bad_frame", "rx_abort", "rx_ack", "rx_nack", "timeouts",
-              "rtt_min_ms", "rtt_max_ms", "rtt_sum_ms", "rtt_samples", "tx_ctrl", "rx_ctrl"]
+              "rtt_min_ms", "rtt_max_ms", "rtt_sum_ms", "rtt_samples", "tx_ctrl", "rx_ctrl", "rx_busy"]
 
 
 class CEnd:
@@ -76,6 +77,9 @@ class CEnd:
 
     def reset(self):
         self.lib.shim_reset(self.h)
+
+    def pause(self, p):
+        self.lib.shim_pause(self.h, int(p))
 
     def reset_acked(self):
         return bool(self.lib.shim_reset_acked(self.h))
@@ -118,6 +122,9 @@ class PyEnd:
     def reset(self):
         self.l.send_reset()
 
+    def pause(self, p):
+        self.l.rx_paused = bool(p)
+
     def reset_acked(self):
         return self.l.reset_acked
 
@@ -131,7 +138,7 @@ class PyEnd:
         d = {k: getattr(st, k) for k in STAT_NAMES[:14]}
         r = st.rtt_samples
         d.update(rtt_min_ms=min(r) if r else 0, rtt_max_ms=max(r) if r else 0, rtt_sum_ms=sum(r), rtt_samples=len(r),
-                 tx_ctrl=st.tx_ctrl, rx_ctrl=st.rx_ctrl)
+                 tx_ctrl=st.tx_ctrl, rx_ctrl=st.rx_ctrl, rx_busy=st.rx_busy)
         return d
 
     def take_msgs(self):
@@ -255,6 +262,10 @@ def test_differential_against_c(clib, seed):
         elif op < 0.04:
             py.reset()
             c.reset()
+        elif op < 0.07:
+            p = rng.random() < 0.5
+            py.pause(p)
+            c.pause(p)
         elif op < 0.3:
             p = bytes(rng.randrange(256) for _ in range(rng.randrange(1, 65)))
             assert py.send(p, now) == c.send(p, now)
