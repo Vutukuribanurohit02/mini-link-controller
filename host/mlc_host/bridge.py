@@ -100,7 +100,10 @@ class Bridge:
     # ---- plumbing ----
     def _reader(self) -> None:
         while not self._stop:
-            chunk = self.ser.read(4096)
+            # read what is already buffered, else block for at most the port timeout on 1 byte:
+            # read(4096) would wait the full timeout whenever fewer bytes are pending
+            waiting = getattr(self.ser, "in_waiting", 0)
+            chunk = self.ser.read(waiting if waiting else 1)
             if chunk:
                 data = self.demux.feed(chunk)
                 with self._lock:

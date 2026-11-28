@@ -83,3 +83,17 @@ The full-system simulation runs the same test with a simulated jumper.
 - Self-test cycles (should be ≈ 32 × 1600 = 51 200 at 625 kbaud)
 - Firmware size (`make exe` prints it; currently ~11.8 KB)
 - A photo of the console output and the board
+
+## 6. Link protocol over the STM32 bridge (Week 2)
+
+Wiring and bridge flashing: [stm32/bridge/README.md](../stm32/bridge/README.md).
+
+1. In Tera Term (COM3) press **`l`**: `link mode: ok (window 8, crc16, rto 100 ms, echo app)`.
+   The board now runs the Go-Back-N link (fw/src/link) on UART v2 and echoes every delivered
+   payload back as a link message. `[link]` lines replace `[stats]`. `x` returns to raw echo.
+2. On the laptop:
+   ```
+   py -m mlc_host.cli link --port COM4 --sweep --msgs 2000 --faults 0/0 1000/0 0/1000 --out results/link_hw.md
+   ```
+   Every echoed payload is compared with what was sent. Press `l` again before each new run
+   (both ends restart their sequence numbers at 0).

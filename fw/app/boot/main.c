@@ -1,12 +1,14 @@
 /**
  * @file main.c
- * @brief Week 1 boot application: bring-up of NEORV32 + UART v2 under FreeRTOS.
+ * @brief Boot application: bring-up of NEORV32 + UART v2 under FreeRTOS.
  *
  * Boot sequence (console on NEORV32 UART0):
  *   1. probe UART v2 (ID register)          2. internal-loopback self-test
  *   3. start the interrupt-driven driver    4. start the scheduler
  * Tasks:
- *   link_echo : echoes every byte received on the link UART (external loopback / STM32 tests)
+ *   link_echo : raw mode  - echoes every byte received on the link UART (wire tests)
+ *               link mode - runs the Go-Back-N link (fw/src/link) and echoes every delivered
+ *                           payload back as a link message (key 'l' on the console)
  *   stats     : prints driver counters periodically
  *   heartbeat : toggles LED0
  */
@@ -17,6 +19,7 @@
 
 #include "uart_v2.h"
 #include "uart_v2_regs.h"
+#include "mlc_link.h"
 
 #ifdef MLC_SIM
 #define CONSOLE_BAUD     (1000000U)
@@ -47,6 +50,19 @@ static volatile uint32_t s_wire_rounds = 0U;
 static volatile uint32_t s_stats_on    = 1U;
 static volatile uint32_t s_baud_req    = 0U;   /* console -> link task: new link baud (0 = none) */
 static uint32_t          s_link_baud   = LINK_BAUD;
+/* ---- link mode ---- */
+#define LINK_WINDOW      (8U)
+#define LINK_RTO_MS      (100U)
+#define ECHO_RING        (32U)          /* host keeps <= 16 messages unechoed, so this never fills */
+
+typedef struct { uint8_t len; uint8_t data[MLC_FRAME_MAX_PAYLOAD]; } echo_msg_t;
+
+static mlc_link_t        s_link;
+static echo_msg_t        s_ring[ECHO_RING];
+static uint32_t          s_ring_head, s_ring_tail, s_ring_drop;
+static volatile uint32_t s_link_req  = 0U;      /* console -> link task: 1 start/restart, 2 stop */
+static volatile uint32_t s_link_mode = 0U;
+
 static StackType_t  s_stats_stack[STATS_STACK];
 static StackType_t  s_beat_stack[BEAT_STACK];
 static StaticTask_t s_echo_tcb, s_stats_tcb, s_beat_tcb;
@@ -122,12 +138,73 @@ static void wire_test(uint32_t rounds)
     }
 }
 
+static void link_tx(void *ctx, const uint8_t *wire, size_t len)
+{
+    (void)ctx;
+    (void)uart_v2_write(wire, len, portMAX_DELAY);
+}
+
+static void link_deliver(void *ctx, const uint8_t *p, size_t len)
+{
+    (void)ctx;
+    if ((s_ring_head - s_ring_tail) < ECHO_RING)
+    {
+        echo_msg_t *m = &s_ring[s_ring_head % ECHO_RING];
+        m->len = (uint8_t)len;
+        for (size_t i = 0U; i < len; i++) { m->data[i] = p[i]; }
+        s_ring_head++;
+    }
+    else
+    {
+        s_ring_drop++;
+    }
+}
+
+static void link_start(void)
+{
+    const mlc_link_cfg_t cfg = { LINK_WINDOW, MLC_FCS_CRC16, LINK_RTO_MS };
+    uint8_t junk[64];
+    while (uart_v2_read(junk, sizeof junk, 0U) > 0U) { }      /* drop stale raw bytes */
+    s_ring_head = s_ring_tail = s_ring_drop = 0U;
+    const mlc_status_t st = mlc_link_init(&s_link, &cfg, link_tx, link_deliver, NULL);
+    s_link_mode = (st == MLC_OK) ? 1U : 0U;
+    neorv32_uart0_printf("link mode: %s (window %u, crc16, rto %u ms, echo app)\n",
+                         status_str(st), LINK_WINDOW, LINK_RTO_MS);
+}
+
+static void link_step(void)
+{
+    uint8_t buf[64];
+    const size_t n = uart_v2_read(buf, sizeof buf, 1U);       /* at most one tick */
+    const uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    if (n > 0U)
+    {
+        mlc_link_rx_bytes(&s_link, buf, n, now);
+    }
+    while ((s_ring_tail != s_ring_head) && (mlc_link_window_free(&s_link) > 0U))
+    {
+        const echo_msg_t *m = &s_ring[s_ring_tail % ECHO_RING];
+        if (mlc_link_send(&s_link, m->data, m->len, now) != MLC_OK) { break; }
+        s_ring_tail++;
+    }
+    mlc_link_poll(&s_link, now);
+}
+
 static void link_echo_task(void *arg)
 {
     (void)arg;
     uint8_t buf[64];
     for (;;)
     {
+        if (s_link_req == 1U)      { s_link_req = 0U; link_start(); }
+        else if (s_link_req == 2U) { s_link_req = 0U; s_link_mode = 0U; neorv32_uart0_printf("link mode: off (raw echo)\n"); }
+        else { /* no request */ }
+
+        if (s_link_mode != 0U)
+        {
+            link_step();
+            continue;
+        }
         if (s_wire_rounds != 0U)
         {
             const uint32_t saved = s_stats_on;
@@ -155,7 +232,8 @@ static void link_echo_task(void *arg)
 }
 
 /* Console commands (single key, no Enter): w = wire test, W = 256 KB soak, M = 1 MiB soak,
- * b = toggle link baud 625000 / 115200, s = stats on/off */
+ * b = toggle link baud 625000 / 115200, l = start/restart link mode, x = leave link mode,
+ * s = stats on/off */
 static void console_task(void *arg)
 {
     (void)arg;
@@ -167,12 +245,15 @@ static void console_task(void *arg)
         if ((NEORV32_UART0->CTRL & (1U << UART_CTRL_RX_EMPTY)) == 0U)
         {
             const char c = (char)(NEORV32_UART0->DATA & 0xFFU);
-            if (c == 'w')      { neorv32_uart0_printf("wire test: 1 x %u bytes...\n", WIRE_LEN);    s_wire_rounds = 1U; }
+            if (c == 'l')      { s_link_req = 1U; }
+            else if (c == 'x') { s_link_req = 2U; }
+            else if (s_link_mode != 0U) { neorv32_uart0_printf("link mode: keys l = restart, x = exit, s = stats on/off\n"); }
+            else if (c == 'w') { neorv32_uart0_printf("wire test: 1 x %u bytes...\n", WIRE_LEN);    s_wire_rounds = 1U; }
             else if (c == 'W') { neorv32_uart0_printf("wire test: 1000 x %u bytes...\n", WIRE_LEN); s_wire_rounds = 1000U; }
             else if (c == 'M') { neorv32_uart0_printf("wire test: 4096 x %u bytes (1 MiB)...\n", WIRE_LEN); s_wire_rounds = 4096U; }
             else if (c == 'b') { s_baud_req = (s_link_baud == LINK_BAUD) ? 115200U : LINK_BAUD; }
             else if (c == 's') { s_stats_on ^= 1U; }
-            else               { neorv32_uart0_printf("keys: w = wire test, W = 256 KB soak, M = 1 MiB soak, b = link baud 625000/115200, s = stats on/off\n"); }
+            else               { neorv32_uart0_printf("keys: w = wire test, W = 256 KB soak, M = 1 MiB soak, b = link baud 625000/115200, l = link mode, s = stats on/off\n"); }
         }
     }
 }
@@ -187,6 +268,15 @@ static void stats_task(void *arg)
         uart_v2_stats_t s;
         if (s_stats_on == 0U) { continue; }
         uart_v2_get_stats(&s);
+        if (s_link_mode != 0U)
+        {
+            const mlc_link_stats_t *k = &s_link.stats;
+            neorv32_uart0_printf("[link] deliv=%u echoed=%u retx=%u crc=%u ooo=%u dup=%u nack=%u/%u to=%u drop=%u | ferr=%u ovr=%u\n",
+                                 k->rx_delivered, s_ring_tail, k->tx_retx, k->rx_crc_err, k->rx_out_of_order,
+                                 k->rx_dup, k->tx_nack, k->rx_nack, k->timeouts, s_ring_drop,
+                                 s.frame_err, s.rx_overrun);
+            continue;
+        }
         neorv32_uart0_printf("[stats] rx=%u tx=%u ovr=%u ferr=%u txovf=%u swdrop=%u irq=%u\n",
                              s.rx_bytes, s.tx_bytes, s.rx_overrun, s.frame_err,
                              s.tx_overflow, s.rx_sw_drop, s.irq_count);

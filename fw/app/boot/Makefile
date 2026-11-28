@@ -8,6 +8,9 @@ RISCV_PREFIX  ?= riscv-none-elf-
 
 APP_SRC = main.c $(ROOT)/fw/platform/neorv32/uart_v2.c
 APP_INC = -I . -I $(ROOT)/fw/platform/neorv32 -I $(ROOT)/fw/include
+# link layer (pure C11, the same sources the host/QEMU unit tests use)
+APP_SRC += $(wildcard $(ROOT)/fw/src/link/*.c)
+APP_INC += -I $(ROOT)/fw/src/link
 ASM_INC = -I .
 
 # FreeRTOS kernel (static allocation only: no heap_x.c)

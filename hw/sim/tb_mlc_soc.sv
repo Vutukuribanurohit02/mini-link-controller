@@ -30,7 +30,7 @@ module tb_mlc_soc;
 
     // ---------------- console decoder ----------------
     string line = "";
-    bit    sched_started = 0, selftest_ok = 0, probe_ok = 0, wire_pass = 0, wire_fail = 0;
+    bit    sched_started = 0, selftest_ok = 0, probe_ok = 0, wire_pass = 0, wire_fail = 0, link_on = 0;
     int    stats_lines = 0, keys_lines = 0, baud_ok = 0;
     initial begin
         logic [7:0] c;
@@ -48,6 +48,7 @@ module tb_mlc_soc;
                 if (line.len() > 14 && line.substr(0, 14) == "wire test: PASS") wire_pass = 1;
                 if (line.len() > 5 && line.substr(0, 4) == "keys:") keys_lines++;
                 if (line.len() > 13 && line.substr(0, 12) == "link baud: ok") baud_ok++;
+                if (line.len() > 13 && line.substr(0, 12) == "link mode: ok") link_on = 1;
                 if (line.len() > 14 && line.substr(0, 14) == "wire test: FAIL") wire_fail = 1;
                 line = "";
             end else if (c != 8'h0D) begin
@@ -65,6 +66,11 @@ module tb_mlc_soc;
     endfunction
     logic [7:0] echo [64];
     int echo_n = 0;
+    // link mode: everything the FPGA sends on JA1 goes to a file for link_vectors.py
+    int   link_fd = 0;
+    bit   link_cap = 0;
+    logic [7:0] lvec [0:1023];
+    int   lvec_n = 0;
 
     task automatic con_send(input logic [7:0] b);
         con_rx = 1'b0; #(CON_BIT);
@@ -86,8 +92,11 @@ module tb_mlc_soc;
             @(negedge link_tx);
             #(LINK_BIT * 1.5);
             for (int i = 0; i < 8; i++) begin b[i] = link_tx; #(LINK_BIT); end
-            if (echo_n < 64) echo[echo_n] = b;
-            echo_n++;
+            if (link_cap) $fwrite(link_fd, "%02x\n", b);
+            else begin
+                if (echo_n < 64) echo[echo_n] = b;
+                echo_n++;
+            end
         end
     end
 
@@ -118,6 +127,22 @@ module tb_mlc_soc;
         con_send("b");
         wait (baud_ok >= 2);
         // only 'w' and 'b' were sent: any help line means the console saw keys that were never pressed
+        // link mode: laptop-side frames from link_vectors.py in, FPGA's ACKs + echoes captured
+        loop_en = 1'b0;
+        link_fd = $fopen("build/soc_link_out.hex", "w");
+        for (int i = 0; i < 1024; i++) lvec[i] = 8'hxx;
+        $readmemh("build/soc_link_in.hex", lvec);
+        while (lvec_n < 1024 && !$isunknown(lvec[lvec_n])) lvec_n++;
+        con_send("l");
+        wait (link_on);
+        link_cap = 1'b1;
+        #20000;
+        for (int i = 0; i < lvec_n; i++) link_send(lvec[i]);
+        #(LINK_BIT * 10 * (lvec_n + 120));
+        link_cap = 1'b0;
+        $fclose(link_fd);
+        $display("link: sent %0d wire bytes in link mode", lvec_n);
+
         if (baud_ok != 2) begin $display("ERROR: baud switch lines %0d, expected 2", baud_ok); errors++; end
         if (keys_lines != 0) begin $display("ERROR: %0d spurious console key events", keys_lines); errors++; end
         if (wire_pass) $display("echo: %0d/%0d bytes, wire test PASS, LED=%b, simulated %.2f ms", MSG_LEN, MSG_LEN, led, $realtime / 1.0e6);
@@ -126,5 +151,5 @@ module tb_mlc_soc;
         else             $display("SOC FAIL (%0d errors)", errors);
         $finish;
     end
-    initial begin #80_000_000; $display("SOC FAIL (timeout)"); $finish; end
+    initial begin #120_000_000; $display("SOC FAIL (timeout)"); $finish; end
 endmodule
