@@ -127,6 +127,7 @@ def cmd_link(args) -> int:
                 r = sess.run(w, args.msgs, args.size)
                 line = linktest.row(r, flip, drop)
                 print(line, flush=True)
+                print(f"    laptop CPU during run: {r.cpu_pct:.0f} % of one core", flush=True)
                 lines.append(line)
                 failed |= r.errors != 0
         linktest.set_faults(br, 0, 0, 1)
@@ -138,6 +139,15 @@ def cmd_link(args) -> int:
         print(f"table written to {args.out}")
     print("LINK TEST", "FAIL" if failed else "PASS")
     return 1 if failed else 0
+
+
+def cmd_bench(args) -> int:
+    r = linktest.bench(args.msgs, args.size)
+    line_msgs = linktest.LINE_BYTES_PER_S / args.size
+    print(f"python link endpoint: {r['us_per_msg_one_end']:.0f} us CPU per message (one end: encode DATA+ACK, decode DATA+ACK)")
+    print(f"  -> at most {r['max_msgs_per_s']:.0f} msg/s = {r['max_goodput_kBps']:.1f} kB/s of {args.size}-byte payloads on this machine")
+    print(f"  the 625 kbaud line carries at most {line_msgs:.0f} msg/s of payload ({linktest.LINE_BYTES_PER_S / 1000:.1f} kB/s)")
+    return 0
 
 
 def main(argv=None) -> int:
@@ -177,6 +187,11 @@ def main(argv=None) -> int:
     lk.add_argument("--faults", nargs="+", default=["0/0"], help="flip_ppm/drop_ppm per byte, e.g. 0/0 1000/0 0/1000")
     lk.add_argument("--seed", type=int, default=7)
     lk.add_argument("--out", help="write the markdown table here")
+
+    bn = sub.add_parser("bench", help="CPU cost of the Python link endpoint (no hardware)")
+    bn.set_defaults(fn=cmd_bench)
+    bn.add_argument("--msgs", type=int, default=3000)
+    bn.add_argument("--size", type=int, default=64)
 
     args = ap.parse_args(argv)
     if args.group is None:

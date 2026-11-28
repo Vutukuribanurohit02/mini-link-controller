@@ -36,6 +36,7 @@ class RunResult:
     rtt_avg_ms: float
     flips: int
     drops: int
+    cpu_pct: float = 0.0            # process CPU time / wall time (all Python threads)
 
     @property
     def goodput(self) -> float:
@@ -69,6 +70,7 @@ class LinkSession:
         sent = got = errors = 0
         self.rx.clear()
         t_start = last = time.monotonic()
+        cpu0 = time.process_time()
         while got < n_msgs:
             now = self.now()
             while sent < n_msgs and sent - got < APP_INFLIGHT and L.window_free() > 0:
@@ -89,6 +91,7 @@ class LinkSession:
             if not data:
                 time.sleep(0.0005)
         dt = time.monotonic() - t_start
+        cpu = time.process_time() - cpu0
         self.next_msg += n_msgs
         b1 = self.br.stats()
         rtts = L.stats.rtt_samples[rtt0:]
@@ -97,7 +100,8 @@ class LinkSession:
                          L.stats.timeouts - s0["timeouts"], L.stats.rx_nack - s0["rx_nack"],
                          sum(rtts) / len(rtts) if rtts else 0.0,
                          (b1.to_fpga.flips + b1.to_pc.flips) - (b0.to_fpga.flips + b0.to_pc.flips),
-                         (b1.to_fpga.drops + b1.to_pc.drops) - (b0.to_fpga.drops + b0.to_pc.drops))
+                         (b1.to_fpga.drops + b1.to_pc.drops) - (b0.to_fpga.drops + b0.to_pc.drops),
+                         100.0 * cpu / dt if dt > 0 else 0.0)
 
 
 def header() -> str:
@@ -114,3 +118,35 @@ def row(r: RunResult, flip: int, drop: int) -> str:
 
 def set_faults(br: Bridge, flip: int, drop: int, seed: int) -> None:
     br.set_faults(flip, drop, seed, BOTH)
+
+
+def bench(n_msgs: int = 2000, size: int = 64, window: int = 8) -> dict:
+    """CPU cost of the Python endpoint, no hardware: two Links wired back to back in memory.
+
+    The laptop end in a real run encodes one DATA + one ACK and decodes one DATA + one ACK per
+    message, which is exactly one end's share here, so per-message cost = total / 2.
+    """
+    a_rx: list = []
+    b_rx: list = []
+    a_out = bytearray()
+    b_out = bytearray()
+    a = Link(a_out.extend, a_rx.append, window=window, rto_ms=10**6)
+    b = Link(b_out.extend, b_rx.append, window=window, rto_ms=10**6)
+    msgs = [payload(i, size) for i in range(n_msgs)]
+    sent = 0
+    t0, c0 = time.perf_counter(), time.process_time()
+    while len(a_rx) < n_msgs:
+        while sent < n_msgs and sent - len(a_rx) < APP_INFLIGHT and a.window_free() > 0:
+            a.send(msgs[sent], 0)
+            sent += 1
+        if a_out:
+            d = bytes(a_out); a_out.clear(); b.rx_bytes(d, 0)
+        while b_rx and b.window_free() > 0:
+            b.send(b_rx.pop(0), 0)
+        if b_out:
+            d = bytes(b_out); b_out.clear(); a.rx_bytes(d, 0)
+    wall, cpu = time.perf_counter() - t0, time.process_time() - c0
+    assert a_rx == msgs
+    per_msg_us = cpu / n_msgs / 2 * 1e6
+    return {"msgs": n_msgs, "cpu_s": cpu, "wall_s": wall, "us_per_msg_one_end": per_msg_us,
+            "max_msgs_per_s": 1e6 / per_msg_us, "max_goodput_kBps": size / per_msg_us * 1e3}
