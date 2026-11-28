@@ -31,7 +31,7 @@ module tb_mlc_soc;
     // ---------------- console decoder ----------------
     string line = "";
     bit    sched_started = 0, selftest_ok = 0, probe_ok = 0, wire_pass = 0, wire_fail = 0;
-    int    stats_lines = 0;
+    int    stats_lines = 0, keys_lines = 0;
     initial begin
         logic [7:0] c;
         wait (rstn);
@@ -46,6 +46,7 @@ module tb_mlc_soc;
                 if (line == "scheduler start") sched_started = 1;
                 if (line.len() > 7 && line.substr(0, 6) == "[stats]") stats_lines++;
                 if (line.len() > 14 && line.substr(0, 14) == "wire test: PASS") wire_pass = 1;
+                if (line.len() > 5 && line.substr(0, 4) == "keys:") keys_lines++;
                 if (line.len() > 14 && line.substr(0, 14) == "wire test: FAIL") wire_fail = 1;
                 line = "";
             end else if (c != 8'h0D) begin
@@ -110,6 +111,8 @@ module tb_mlc_soc;
         con_send("w");
         wait (wire_pass || wire_fail);
         if (!wire_pass) begin $display("ERROR: wire test did not pass"); errors++; end
+        // only 'w' was sent: any help line means the console saw keys that were never pressed
+        if (keys_lines != 0) begin $display("ERROR: %0d spurious console key events", keys_lines); errors++; end
         if (wire_pass) $display("echo: %0d/%0d bytes, wire test PASS, LED=%b, simulated %.2f ms", MSG_LEN, MSG_LEN, led, $realtime / 1.0e6);
         else           $display("echo: wire test FAIL, LED=%b, simulated %.2f ms", led, $realtime / 1.0e6);
         if (errors == 0) $display("SOC PASS");

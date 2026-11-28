@@ -150,9 +150,11 @@ static void console_task(void *arg)
     for (;;)
     {
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
-        if (neorv32_uart_rx_avail(NEORV32_UART0) != 0)
+        /* Read the RX-empty flag directly: neorv32_uart_rx_avail() in the pinned NEORV32 version
+         * returns ~bit instead of !bit, so it is non-zero even when the FIFO is empty. */
+        if ((NEORV32_UART0->CTRL & (1U << UART_CTRL_RX_EMPTY)) == 0U)
         {
-            const char c = neorv32_uart_rx_get(NEORV32_UART0);
+            const char c = (char)(NEORV32_UART0->DATA & 0xFFU);
             if (c == 'w')      { neorv32_uart0_printf("wire test: 1 x %u bytes...\n", WIRE_LEN);    s_wire_rounds = 1U; }
             else if (c == 'W') { neorv32_uart0_printf("wire test: 1000 x %u bytes...\n", WIRE_LEN); s_wire_rounds = 1000U; }
             else if (c == 's') { s_stats_on ^= 1U; }
