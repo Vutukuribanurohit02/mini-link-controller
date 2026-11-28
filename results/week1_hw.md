@@ -39,6 +39,30 @@ Timing: WNS +0.835 ns, WHS +0.035 ns, 0 failing endpoints of 5,384. DRC: 0 error
 
 ![Soak test result on the console](../docs/media/week1_wire_test.png)
 
+## Both link speeds, longer soak (console keys `b`, `W`, `M`)
+
+The link baud can be switched at runtime (`b`): the driver waits for TX to drain, then rewrites
+BAUDDIV. 115200 baud uses div 54 = 115,740 baud (+0.47 %).
+
+    wire test: PASS - sent 256000, received 256000, byte errors 0, ferr 0, ovr 0, 22289 ms @ 115200 baud
+    link baud: ok (div 10 = 625000 baud)
+    wire test: PASS - sent 1048576, received 1048576, byte errors 0, ferr 0, ovr 0, 17476 ms @ 625000 baud
+
+| Test | Bytes | Errors (byte / framing / overrun) | Time | Line time | Efficiency |
+|---|---|---|---|---|---|
+| 625 kbaud, 256 KB | 256,000 | 0 / 0 / 0 | 4,268 ms | 4,096 ms | 96.0 % |
+| 115.2 kbaud, 256 KB | 256,000 | 0 / 0 / 0 | 22,289 ms | 22,119 ms | 99.2 % |
+| 625 kbaud, 1 MiB | 1,048,576 | 0 / 0 / 0 | 17,476 ms | 16,777 ms | 96.0 % |
+
+Total on the board over the JA1→JA2 wire: **1,560,832 bytes with zero errors** (including the
+256-byte quick test). Line time = bytes × 10 bits / baud. The gap to 100 % is the pause after each
+256-byte round while it is checked; it is a larger share at 625 kbaud because each round is shorter.
+
+Interrupts: 844,717 for the 1 MiB run at 625 kbaud (0.81 per byte) and 257,000 for 256 KB at
+115200 (1.00 per byte) — RX threshold 1, the baseline for interrupt batching later.
+
+![Wire tests at 115200 and 625000 baud](../docs/media/week1_baud_soak.png)
+
 ![Test setup: male-to-male wire looped from JA1 (TX) to JA2 (RX); LED1 boot-ok, LED0 heartbeat](../docs/media/week1_wire_loop.jpg)
 - LEDs: LED1 on (boot ok), LED0 blinking (FreeRTOS heartbeat task, toggles every 500 ms)
 

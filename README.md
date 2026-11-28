@@ -6,7 +6,7 @@ ACK/NACK, sliding-window retransmit), a fixed-point Q15 DSP pipeline, link-healt
 a versioned customer-facing C API driven by a Python host tool over UART. An STM32L4S5
 (Cortex-M4) Discovery board sits on the link as a bridge and wire-level fault injector.
 
-> Status: **Week 1 running on hardware** (FreeRTOS on NEORV32, Nexys A7, timing met at 100 MHz); **Week 2 link protocol done in simulation**, next is running it over the board's link pins. See [docs/PLAN.md](docs/PLAN.md).
+> Status: **Week 1 complete on hardware** (FreeRTOS on NEORV32, Nexys A7, timing met at 100 MHz); **Week 2 link protocol done in simulation**, next is running it over the board's link pins. See [docs/PLAN.md](docs/PLAN.md).
 
 ## Repository layout
 
@@ -111,11 +111,11 @@ app keeps the console at the same rate. Step-by-step with pass criteria: [hw/BRI
 | Firmware | 11,732 bytes (FreeRTOS V11.3.3 kernel + UART v2 driver + boot app) |
 | UART v2 self-tests | probe (ID `0x55410002`), 32-byte internal loopback, 625 kbaud link setup: all pass |
 | Sim vs silicon | loopback self-test 51,266 cycles on the board vs 51,254 in full-system simulation (0.02 %) |
-| External wire test | JA1→JA2 jumper: 256,000 bytes, 0 byte errors, 0 framing errors, 0 overruns at 625 kbaud (96 % of line rate) |
+| External wire test | JA1→JA2 jumper: 1 MiB at 625 kbaud and 256 KB at 115200, 0 byte / framing / overrun errors (1.56 MB total); 96 % and 99 % of line rate |
 
 <img src="docs/media/week1_hw_console.png" width="560" alt="Boot console on hardware"> <img src="docs/media/week1_wire_loop.jpg" width="380" alt="Nexys A7 with the JA1-JA2 loop wire">
 
-<img src="docs/media/week1_wire_test.png" width="700" alt="256,000-byte wire test: PASS, 0 errors">
+<img src="docs/media/week1_baud_soak.png" width="760" alt="Wire tests at 115200 and 625000 baud: PASS, 0 errors">
 
 Details and raw numbers: [results/week1_hw.md](results/week1_hw.md).
 
@@ -154,7 +154,7 @@ Go-Back-N that selective repeat would address.
 
 | Milestone | Measured | Where |
 |---|---|---|
-| Week 1 | 100 MHz closure (WNS +0.835 ns) at 3.8 % LUTs; FreeRTOS boots; self-test within 12 cycles of simulation; 256,000 bytes over a real wire with 0 errors | [results/week1_hw.md](results/week1_hw.md) |
+| Week 1 | 100 MHz closure (WNS +0.835 ns) at 3.8 % LUTs; FreeRTOS boots; self-test matches simulation to within 12 cycles; 1.56 MB over a real wire at 625 k and 115.2 kbaud with 0 errors | [results/week1_hw.md](results/week1_hw.md) |
 | Week 2 | 85.7 % simulated goodput at W=8 (frame-overhead ceiling), 12.9 % at W=1 | [results/link_sim.md](results/link_sim.md) |
 
 Throughput on hardware, CPU load and DSP cycle counts are added as those milestones land.
