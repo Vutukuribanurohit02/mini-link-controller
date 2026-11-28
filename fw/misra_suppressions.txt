@@ -3,3 +3,6 @@
 misra-c2012-8.7
 # 2.5: MLC_STUFF_MAX_ENCODED is part of the public sizing contract (used by callers and tests).
 misra-c2012-2.5:fw/src/link/mlc_stuff.h
+# 10.1: arithmetic right shift of signed values is the fixed-point scaling step (DSP code only).
+misra-c2012-10.1:fw/src/dsp/mlc_fft.c
+misra-c2012-10.1:fw/src/dsp/mlc_q15.h

@@ -70,7 +70,7 @@ jobs:
       - run: >
           cppcheck --quiet --std=c11 --enable=warning,style,portability --addon=misra
           --suppressions-list=fw/misra_suppressions.txt --error-exitcode=1
-          -Ifw/include -Ifw/src/link fw/src
+          -Ifw/include -Ifw/src/link -Ifw/src/dsp fw/src
 
   rtl-sim:
     name: RTL unit sim (Icarus)

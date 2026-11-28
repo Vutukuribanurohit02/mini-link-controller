@@ -15,4 +15,5 @@ House rules:
 | Rule | Where | Justification |
 |---|---|---|
 | 8.7 (external linkage used in one TU) | link library API (crc, stuff, frame, link) | Functions are the public library interface; they gain more callers as tasks are added. Re-evaluate at M4. |
+| 10.1 (shift of a signed operand) | `fw/src/dsp/mlc_fft.c`, `mlc_q15.h` | `>>` on a signed Q15/Q30 value is the fixed-point rescaling step. GCC (the only compiler used for this code, host and RV32) defines it as an arithmetic shift (GCC manual, "Integers implementation"). Replacing it with `/` would change the rounding of negative values. Confined to the DSP files; covered by golden-vector tests on host and RV32. |
 | 2.5 (unused macro) | `MLC_STUFF_MAX_ENCODED` | Part of the public buffer-sizing contract, used by callers and tests outside the analysed TU. |
