@@ -6,7 +6,7 @@ ACK/NACK, sliding-window retransmit), a fixed-point Q15 DSP pipeline, link-healt
 a versioned customer-facing C API driven by a Python host tool over UART. An STM32L4S5
 (Cortex-M4) Discovery board sits on the link as a bridge and wire-level fault injector.
 
-> Status: **Week 1 complete on hardware** (FreeRTOS on NEORV32, Nexys A7, timing met at 100 MHz); **Week 2 link protocol done in simulation**, next is running it over the board's link pins. See [docs/PLAN.md](docs/PLAN.md).
+> Status: **Week 1 complete on hardware; Week 2 link protocol running on hardware** (FreeRTOS on NEORV32, Nexys A7, timing met at 100 MHz); **Week 2 link protocol done in simulation**, next is running it over the board's link pins. See [docs/PLAN.md](docs/PLAN.md).
 
 ## Repository layout
 
@@ -156,6 +156,7 @@ Go-Back-N that selective repeat would address.
 |---|---|---|
 | Week 1 | 100 MHz closure (WNS +0.835 ns) at 3.8 % LUTs; FreeRTOS boots; self-test matches simulation to within 12 cycles; 2.6 MB over a real wire at 625 k and 115.2 kbaud with 0 errors | [results/week1_hw.md](results/week1_hw.md) |
 | Week 2 | 85.7 % simulated goodput at W=8 (frame-overhead ceiling), 12.9 % at W=1 | [results/link_sim.md](results/link_sim.md) |
+| Week 2 (hw) | Go-Back-N link laptop↔STM32↔FPGA: 26,000 messages echoed, 0 errors incl. 4,077 injected faults; clean goodput 32 kB/s (51 %) plateau from W=3; best W under 0.1 % flips = 3 | [results/week2_link_hw.md](results/week2_link_hw.md) |
 | Week 2 (hw) | STM32 bridge: 1 MiB laptop→STM32→FPGA→STM32→laptop, 0 errors on every counter, 33.3 kB/s with 1 KiB in flight | [results/week2_bridge.md](results/week2_bridge.md) |
 
 Throughput on hardware, CPU load and DSP cycle counts are added as those milestones land.
