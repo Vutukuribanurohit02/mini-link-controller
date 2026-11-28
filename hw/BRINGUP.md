@@ -40,7 +40,7 @@ Upload, either:
 - **Windows terminal (Tera Term)**: reset, press any key to stop auto-boot, type `u`, then
   *File → Send file…* with **Binary** ticked → `neorv32_exe.bin`; then type `e` to execute.
 
-After the app starts, the console switches to **115200 8N1**. Pass:
+The app keeps the console at **19200 8N1** (same as the bootloader), so no terminal change is needed. Pass:
 ```
 << Mini Link Controller >> FreeRTOS V11.3.3, clk 100000000 Hz
 uart_v2 probe     : ok (ID 0x55410002)

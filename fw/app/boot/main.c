@@ -23,7 +23,7 @@
 #define STATS_PERIOD_MS  (2U)
 #define BEAT_PERIOD_MS   (1U)
 #else
-#define CONSOLE_BAUD     (115200U)
+#define CONSOLE_BAUD     (19200U)    /* same as the bootloader: no terminal speed change */
 #define STATS_PERIOD_MS  (1000U)
 #define BEAT_PERIOD_MS   (500U)
 #endif

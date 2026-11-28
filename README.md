@@ -79,7 +79,7 @@ CI (`.github/workflows/ci.yml`) runs all of the above plus `cppcheck` with the M
 ```
 CLK100MHZ ─► NEORV32 rv32imc (64K IMEM / 64K DMEM, CLINT, UART0, GPIO)
                │ XBUS (Wishbone-style) ─► xbus2apb_bridge ─► APB3 ─► UART v2 @ 0xF000_0000 ─► Pmod JA
-               │ UART0 ◄─► USB-UART (console 115200, bootloader 19200)        └─ irq ─► CPU mei
+               │ UART0 ◄─► USB-UART (console + bootloader 19200)       └─ irq ─► CPU mei
                └ GPIO ─► LED[7:0]
 ```
 
