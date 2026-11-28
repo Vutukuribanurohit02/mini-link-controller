@@ -22,19 +22,29 @@
 #define CONSOLE_BAUD     (1000000U)
 #define STATS_PERIOD_MS  (2U)
 #define BEAT_PERIOD_MS   (1U)
+#define POLL_MS          (1U)       /* console / command poll: short to keep the simulation fast */
 #else
 #define CONSOLE_BAUD     (19200U)    /* same as the bootloader: no terminal speed change */
 #define STATS_PERIOD_MS  (1000U)
 #define BEAT_PERIOD_MS   (500U)
+#define POLL_MS          (20U)
 #endif
 #define LINK_BAUD        (625000U)
 #define LINK_DIV         UART_V2_DIV(configCPU_CLOCK_HZ, LINK_BAUD)
 
-#define ECHO_STACK  (512U)
+#define ECHO_STACK  (1024U)
+#define CON_STACK   (512U)
+#define WIRE_LEN    (256U)      /* bytes per wire-test round */
 #define STATS_STACK (512U)
 #define BEAT_STACK  (256U)
 
 static StackType_t  s_echo_stack[ECHO_STACK];
+static StackType_t  s_con_stack[CON_STACK];
+static StaticTask_t s_con_tcb;
+
+/* Console -> link task: number of wire-test rounds requested (0 = none) */
+static volatile uint32_t s_wire_rounds = 0U;
+static volatile uint32_t s_stats_on    = 1U;
 static StackType_t  s_stats_stack[STATS_STACK];
 static StackType_t  s_beat_stack[BEAT_STACK];
 static StaticTask_t s_echo_tcb, s_stats_tcb, s_beat_tcb;
@@ -55,16 +65,98 @@ static const char *status_str(mlc_status_t st)
     return s;
 }
 
+/*
+ * External-wire test: sends WIRE_LEN bytes per round out of the link TX pin and expects the same
+ * bytes back on the link RX pin (JA1 jumpered to JA2). Runs inside the link task, so it owns the
+ * link RX stream while it runs.
+ */
+static void wire_test(uint32_t rounds)
+{
+    uint8_t tx[WIRE_LEN];
+    uint8_t rx[WIRE_LEN];
+    uint32_t sent = 0U, got = 0U, bad = 0U;
+    uart_v2_stats_t s0, s1;
+
+    while (uart_v2_read(rx, sizeof rx, 0U) > 0U) { }          /* drop stale bytes */
+    uart_v2_get_stats(&s0);
+    const uint32_t t0 = neorv32_cpu_csr_read(CSR_MCYCLE);
+
+    for (uint32_t r = 0U; r < rounds; r++)
+    {
+        for (uint32_t i = 0U; i < WIRE_LEN; i++)
+        {
+            tx[i] = (uint8_t)(i ^ (r * 37U));                 /* every byte value, shifted per round */
+        }
+        sent += (uint32_t)uart_v2_write(tx, WIRE_LEN, pdMS_TO_TICKS(100));
+
+        size_t n = 0U;
+        while (n < WIRE_LEN)
+        {
+            const size_t k = uart_v2_read(&rx[n], WIRE_LEN - n, pdMS_TO_TICKS(50));
+            if (k == 0U) { break; }                          /* line went quiet */
+            n += k;
+        }
+        got += (uint32_t)n;
+        for (size_t i = 0U; i < n; i++)
+        {
+            if (rx[i] != tx[i]) { bad++; }
+        }
+        if (n == 0U) { break; }                              /* nothing came back: stop early */
+    }
+
+    const uint32_t dt = neorv32_cpu_csr_read(CSR_MCYCLE) - t0;
+    uart_v2_get_stats(&s1);
+    const uint32_t ms = dt / (configCPU_CLOCK_HZ / 1000U);
+
+    if (got == 0U)
+    {
+        neorv32_uart0_printf("wire test: FAIL - nothing came back. Check the wire between JA1 and JA2.\n");
+    }
+    else
+    {
+        neorv32_uart0_printf("wire test: %s - sent %u, received %u, byte errors %u, ferr %u, ovr %u, %u ms\n",
+                             ((got == sent) && (bad == 0U)) ? "PASS" : "FAIL",
+                             sent, got, bad,
+                             s1.frame_err - s0.frame_err, s1.rx_overrun - s0.rx_overrun, ms);
+    }
+}
+
 static void link_echo_task(void *arg)
 {
     (void)arg;
     uint8_t buf[64];
     for (;;)
     {
-        const size_t n = uart_v2_read(buf, sizeof buf, portMAX_DELAY);
+        if (s_wire_rounds != 0U)
+        {
+            const uint32_t saved = s_stats_on;
+            s_stats_on = 0U;
+            wire_test(s_wire_rounds);
+            s_wire_rounds = 0U;
+            s_stats_on = saved;
+        }
+        const size_t n = uart_v2_read(buf, sizeof buf, pdMS_TO_TICKS(POLL_MS));
         if (n > 0U)
         {
             (void)uart_v2_write(buf, n, portMAX_DELAY);
+        }
+    }
+}
+
+/* Console commands (single key, no Enter): w = wire test, W = 1000-round soak, s = stats on/off */
+static void console_task(void *arg)
+{
+    (void)arg;
+    for (;;)
+    {
+        vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        if (neorv32_uart_rx_avail(NEORV32_UART0) != 0)
+        {
+            const char c = neorv32_uart_rx_get(NEORV32_UART0);
+            if (c == 'w')      { neorv32_uart0_printf("wire test: 1 x %u bytes...\n", WIRE_LEN);    s_wire_rounds = 1U; }
+            else if (c == 'W') { neorv32_uart0_printf("wire test: 1000 x %u bytes...\n", WIRE_LEN); s_wire_rounds = 1000U; }
+            else if (c == 's') { s_stats_on ^= 1U; }
+            else               { neorv32_uart0_printf("keys: w = wire test, W = 1000-round soak, s = stats on/off\n"); }
         }
     }
 }
@@ -77,6 +169,7 @@ static void stats_task(void *arg)
     {
         vTaskDelayUntil(&last, pdMS_TO_TICKS(STATS_PERIOD_MS));
         uart_v2_stats_t s;
+        if (s_stats_on == 0U) { continue; }
         uart_v2_get_stats(&s);
         neorv32_uart0_printf("[stats] rx=%u tx=%u ovr=%u ferr=%u txovf=%u swdrop=%u irq=%u\n",
                              s.rx_bytes, s.tx_bytes, s.rx_overrun, s.frame_err,
@@ -124,6 +217,7 @@ int main(void)
     (void)xTaskCreateStatic(link_echo_task, "echo",  ECHO_STACK,  NULL, 3, s_echo_stack,  &s_echo_tcb);
     (void)xTaskCreateStatic(stats_task,     "stats", STATS_STACK, NULL, 2, s_stats_stack, &s_stats_tcb);
     (void)xTaskCreateStatic(heartbeat_task, "beat",  BEAT_STACK,  NULL, 1, s_beat_stack,  &s_beat_tcb);
+    (void)xTaskCreateStatic(console_task,   "con",   CON_STACK,   NULL, 1, s_con_stack,   &s_con_tcb);
 
     neorv32_uart0_printf("scheduler start\n");
     vTaskStartScheduler();

@@ -51,13 +51,27 @@ scheduler start
 ```
 LED0 blinks (heartbeat), LED1 on (boot ok).
 
-## 4. External loopback (no STM32 yet)
+## 4. External loopback wire test
 
-Jumper **JA1 ↔ JA2** with a wire. The echo task echoes whatever it receives, so with the
-loopback wire nothing starts by itself — this step checks the line is quiet: `[stats]` shows
-`ferr=0 ovr=0` with the jumper in, and no growing counters.
-Week 2 adds a `link_test` mode that sends a pattern into the jumper and counts errors over N MB;
-that is where the "zero errors over N MB at 625 kbaud" number comes from.
+Jumper **JA1 ↔ JA2** with a male-to-male wire (the Pmod ports are female sockets). JA1 and JA2
+are the first two holes of the upper row, at the end marked "1"; the far end of that row is
+GND / 3V3, so never bridge the last two holes.
+
+Console keys (single key, no Enter):
+
+| Key | Action |
+|-----|--------|
+| `w` | wire test: 256 bytes (every byte value) out of JA1, checked back on JA2 |
+| `W` | soak: 1000 rounds = 256,000 bytes |
+| `s` | pause / resume the `[stats]` lines |
+| any other | print the key list |
+
+Pass:
+```
+wire test: PASS - sent 256, received 256, byte errors 0, ferr 0, ovr 0, 4 ms
+```
+`FAIL - nothing came back` means the wire is not making contact (or is on the wrong holes).
+The full-system simulation runs the same test with a simulated jumper.
 
 ## 5. Things to capture for the README and resume
 

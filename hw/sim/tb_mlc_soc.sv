@@ -3,8 +3,9 @@
 // running the real firmware from IMEM (fw/app/boot, built with SIM=1).
 //
 // Checks: boot banner + self-test on the console, then link echo: the TB sends a
-// message into JA2 at 625 kbaud and expects the same bytes back on JA1.
-// Prints "SOC PASS" / "SOC FAIL".
+// message into JA2 at 625 kbaud and expects the same bytes back on JA1. Then it jumpers
+// JA1 to JA2 (like the wire on the board), presses 'w' on the console and expects
+// "wire test: PASS". Prints "SOC PASS" / "SOC FAIL".
 // -----------------------------------------------------------------------------
 `timescale 1ns/1ps
 module tb_mlc_soc;
@@ -16,17 +17,20 @@ module tb_mlc_soc;
 
     logic con_tx;                // FPGA -> PC (UART_RXD_OUT)
     logic link_tx;               // JA1
-    logic link_rx = 1'b1;        // JA2
+    logic link_rx = 1'b1;        // JA2 (driven by the TB)
+    logic con_rx  = 1'b1;        // PC -> FPGA (UART_TXD_IN)
+    logic loop_en = 1'b0;        // 1 = JA1 jumpered to JA2
+    wire  ja2 = loop_en ? link_tx : link_rx;
     logic [7:0] led;
 
     mlc_top #(.BOOT_MODE(2)) dut (
         .CLK100MHZ(clk), .CPU_RESETN(rstn),
-        .UART_TXD_IN(1'b1), .UART_RXD_OUT(con_tx),
-        .LED(led), .JA1(link_tx), .JA2(link_rx));
+        .UART_TXD_IN(con_rx), .UART_RXD_OUT(con_tx),
+        .LED(led), .JA1(link_tx), .JA2(ja2));
 
     // ---------------- console decoder ----------------
     string line = "";
-    bit    sched_started = 0, selftest_ok = 0, probe_ok = 0;
+    bit    sched_started = 0, selftest_ok = 0, probe_ok = 0, wire_pass = 0, wire_fail = 0;
     int    stats_lines = 0;
     initial begin
         logic [7:0] c;
@@ -41,6 +45,8 @@ module tb_mlc_soc;
                 if (line.substr(0, 16) == "uart_v2 loopback " && line.len() > 21 && line.substr(20, 21) == "ok") selftest_ok = 1;
                 if (line == "scheduler start") sched_started = 1;
                 if (line.len() > 7 && line.substr(0, 6) == "[stats]") stats_lines++;
+                if (line.len() > 14 && line.substr(0, 14) == "wire test: PASS") wire_pass = 1;
+                if (line.len() > 14 && line.substr(0, 14) == "wire test: FAIL") wire_fail = 1;
                 line = "";
             end else if (c != 8'h0D) begin
                 line = {line, string'(c)};
@@ -57,6 +63,12 @@ module tb_mlc_soc;
     endfunction
     logic [7:0] echo [64];
     int echo_n = 0;
+
+    task automatic con_send(input logic [7:0] b);
+        con_rx = 1'b0; #(CON_BIT);
+        for (int i = 0; i < 8; i++) begin con_rx = b[i]; #(CON_BIT); end
+        con_rx = 1'b1; #(CON_BIT);
+    endtask
 
     task automatic link_send(input logic [7:0] b);
         link_rx = 1'b0; #(LINK_BIT);
@@ -92,10 +104,17 @@ module tb_mlc_soc;
         for (int i = 0; i < MSG_LEN && i < echo_n; i++)
             if (echo[i] !== msg(i)) begin $display("ERROR: echo[%0d]=%h want %h", i, echo[i], msg(i)); errors++; end
         if (led[1] !== 1'b1) begin $display("ERROR: LED1 (boot ok) not set"); errors++; end
-        $display("echo: %0d/%0d bytes, LED=%b, simulated %.2f ms", echo_n, MSG_LEN, led, $realtime / 1.0e6);
+
+        // jumper JA1 -> JA2 and run the console wire test
+        loop_en = 1'b1;
+        con_send("w");
+        wait (wire_pass || wire_fail);
+        if (!wire_pass) begin $display("ERROR: wire test did not pass"); errors++; end
+        if (wire_pass) $display("echo: %0d/%0d bytes, wire test PASS, LED=%b, simulated %.2f ms", MSG_LEN, MSG_LEN, led, $realtime / 1.0e6);
+        else           $display("echo: wire test FAIL, LED=%b, simulated %.2f ms", led, $realtime / 1.0e6);
         if (errors == 0) $display("SOC PASS");
         else             $display("SOC FAIL (%0d errors)", errors);
         $finish;
     end
-    initial begin #30_000_000; $display("SOC FAIL (timeout)"); $finish; end
+    initial begin #80_000_000; $display("SOC FAIL (timeout)"); $finish; end
 endmodule
