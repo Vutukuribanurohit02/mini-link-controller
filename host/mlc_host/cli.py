@@ -332,7 +332,11 @@ def main(argv=None) -> int:
     if args.group is None:
         ap.print_help()
         return 0
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    except TimeoutError as e:                       # board not answering: one clear line, no traceback
+        print(f"error: {e}")
+        return 3
 
 
 if __name__ == "__main__":
