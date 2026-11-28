@@ -146,7 +146,7 @@ module tb_mlc_soc;
         link_cap = 1'b1;
         #20000;
         for (int i = 0; i < lvec_n; i++) link_send(lvec[i]);
-        #(LINK_BIT * 10 * (lvec_n + 120));
+        #(LINK_BIT * 10 * (lvec_n + 250));
         link_cap = 1'b0;
         $fclose(link_fd);
         $display("link: sent %0d wire bytes in link mode", lvec_n);

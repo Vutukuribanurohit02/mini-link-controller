@@ -33,7 +33,13 @@ class LinkStats:
     rx_ack: int = 0
     rx_nack: int = 0
     timeouts: int = 0
+    tx_ctrl: int = 0
+    rx_ctrl: int = 0
     rtt_samples: List[int] = field(default_factory=list)
+
+
+CTRL_RESET = 0x01
+CTRL_RESET_ACK = 0x02
 
 
 class Link:
@@ -50,6 +56,7 @@ class Link:
         self.rto_cur = rto_ms
         self.rx_expected = 0
         self.nack_sent = False
+        self.reset_acked = False
         self.deframer = Deframer(fr.MAX_RAW)
         self.stats = LinkStats()
 
@@ -58,7 +65,7 @@ class Link:
         return (self.next - self.base) & 0xFF
 
     def window_free(self) -> int:
-        return self.window - self.outstanding()
+        return max(0, self.window - self.outstanding())
 
     def idle(self) -> bool:
         return self.outstanding() == 0
@@ -126,17 +133,47 @@ class Link:
             self.stats.rx_bad_frame += 1
             return
         self.stats.rx_frames += 1
-        self._handle_ack(f.ack, now)
+        code = f.payload[0] if (f.type == fr.CTRL and f.payload) else 0
+        if code == CTRL_RESET:
+            self._restart_session()            # its ACK field belongs to the old session
+            self._send_frame(fr.CTRL, 0, bytes([CTRL_RESET_ACK]))
+            self.stats.tx_ctrl += 1
+        elif code == CTRL_RESET_ACK:
+            self._restart_session()
+            self.reset_acked = True
+        else:
+            self._handle_ack(f.ack, now)
         if f.type == fr.DATA:
             self._handle_data(f)
         elif f.type == fr.ACK:
             self.stats.rx_ack += 1
+        elif f.type == fr.CTRL:
+            self.stats.rx_ctrl += 1
         elif f.type == fr.NACK:
             self.stats.rx_nack += 1
             if self.outstanding():
                 self._retransmit_all(now)
 
-    # ---- API (mirrors mlc_link_send / rx_bytes / poll) ----
+    # ---- API (mirrors mlc_link_send / rx_bytes / poll / send_ctrl) ----
+    def _restart_session(self) -> None:
+        self.base = self.next = 0
+        self.timer_on = False
+        self.rto_cur = self.rto_ms
+        self.rx_expected = 0
+        self.nack_sent = False
+
+    def send_reset(self) -> None:
+        """New session: both sequence numbers restart at 0 (mlc_link_send_reset)."""
+        self._restart_session()
+        self.reset_acked = False
+        self._send_frame(fr.CTRL, 0, bytes([CTRL_RESET]))
+        self.stats.tx_ctrl += 1
+
+    def send_ctrl(self) -> None:
+        """Keepalive: a CTRL frame carrying the cumulative ACK (mlc_link_send_ctrl)."""
+        self._send_frame(fr.CTRL, 0)
+        self.stats.tx_ctrl += 1
+
     def send(self, payload: bytes, now: int) -> Status:
         if not 1 <= len(payload) <= fr.MAX_PAYLOAD:
             return Status.E_ARG

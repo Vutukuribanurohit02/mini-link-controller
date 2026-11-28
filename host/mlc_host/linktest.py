@@ -18,8 +18,9 @@ APP_INFLIGHT = 16                       # FPGA echo ring is 32: never overrun it
 
 
 def payload(i: int, n: int) -> bytes:
+    """Data-channel message: byte 0 = channel 0 (echoed by the board), then the index and noise."""
     rng = random.Random(i)
-    return i.to_bytes(4, "little") + bytes(rng.randrange(256) for _ in range(n - 4))
+    return bytes([0]) + i.to_bytes(4, "little") + bytes(rng.randrange(256) for _ in range(n - 5))
 
 
 @dataclass
@@ -61,6 +62,26 @@ class LinkSession:
         self.batch_writes = True
         self.link = Link(self._tx, self.rx.append, window=1, fcs=fr.CRC16, rto_ms=rto_ms)
         self.next_msg = 0                # message index continues across runs (seq continues too)
+        self.connected = False
+
+    def connect(self, timeout_s: float = 3.0) -> None:
+        """Fresh session (CTRL RESET): both ends restart their sequence numbers at 0."""
+        deadline = time.monotonic() + timeout_s
+        next_try = 0.0
+        while not self.link.reset_acked:
+            if time.monotonic() >= next_try:
+                self.link.send_reset()
+                self._flush()
+                next_try = time.monotonic() + 0.25
+            if time.monotonic() > deadline:
+                raise TimeoutError("no answer from the board (is it in link mode? press 'L' in Tera Term)")
+            data = self.br.read_available()
+            if data:
+                self.link.rx_bytes(data, self.now())
+            else:
+                time.sleep(0.001)
+        self.rx.clear()
+        self.connected = True
 
     def _tx(self, wire: bytes) -> None:
         if self.batch_writes:
@@ -81,6 +102,8 @@ class LinkSession:
         return int((time.monotonic() - self.t0) * 1000) & 0xFFFFFFFF
 
     def run(self, window: int, n_msgs: int, size: int = 64, stall_s: float = 5.0) -> RunResult:
+        if not self.connected:
+            self.connect()
         L = self.link
         L.window = window
         s0 = {k: getattr(L.stats, k) for k in ("tx_retx", "rx_crc_err", "timeouts", "rx_nack")}

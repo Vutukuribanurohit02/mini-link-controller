@@ -42,13 +42,16 @@ def clib():
         getattr(lib, name).restype = ctypes.c_size_t
     lib.shim_free.argtypes = [ctypes.c_void_p]
     lib.shim_stats.argtypes = [ctypes.c_void_p]
-    lib.shim_stats.restype = ctypes.POINTER(ctypes.c_uint32 * 18)
+    lib.shim_stats.restype = ctypes.POINTER(ctypes.c_uint32 * 20)
+    lib.shim_ctrl.argtypes = [ctypes.c_void_p]
+    lib.shim_reset.argtypes = [ctypes.c_void_p]
+    lib.shim_reset_acked.argtypes = [ctypes.c_void_p]
     return lib
 
 
 STAT_NAMES = ["tx_data", "tx_retx", "tx_ack", "tx_nack", "rx_frames", "rx_delivered", "rx_dup",
               "rx_out_of_order", "rx_crc_err", "rx_bad_frame", "rx_abort", "rx_ack", "rx_nack", "timeouts",
-              "rtt_min_ms", "rtt_max_ms", "rtt_sum_ms", "rtt_samples"]
+              "rtt_min_ms", "rtt_max_ms", "rtt_sum_ms", "rtt_samples", "tx_ctrl", "rx_ctrl"]
 
 
 class CEnd:
@@ -67,6 +70,15 @@ class CEnd:
 
     def poll(self, now):
         self.lib.shim_poll(self.h, now)
+
+    def ctrl(self):
+        self.lib.shim_ctrl(self.h)
+
+    def reset(self):
+        self.lib.shim_reset(self.h)
+
+    def reset_acked(self):
+        return bool(self.lib.shim_reset_acked(self.h))
 
     def take_tx(self):
         n = self.lib.shim_take_tx(self.h, self.buf, len(self.buf))   # call first: .raw copies
@@ -100,6 +112,15 @@ class PyEnd:
     def poll(self, now):
         self.l.poll(now)
 
+    def ctrl(self):
+        self.l.send_ctrl()
+
+    def reset(self):
+        self.l.send_reset()
+
+    def reset_acked(self):
+        return self.l.reset_acked
+
     def take_tx(self):
         d = bytes(self.out)
         self.out.clear()
@@ -109,7 +130,8 @@ class PyEnd:
         st = self.l.stats
         d = {k: getattr(st, k) for k in STAT_NAMES[:14]}
         r = st.rtt_samples
-        d.update(rtt_min_ms=min(r) if r else 0, rtt_max_ms=max(r) if r else 0, rtt_sum_ms=sum(r), rtt_samples=len(r))
+        d.update(rtt_min_ms=min(r) if r else 0, rtt_max_ms=max(r) if r else 0, rtt_sum_ms=sum(r), rtt_samples=len(r),
+                 tx_ctrl=st.tx_ctrl, rx_ctrl=st.rx_ctrl)
         return d
 
     def take_msgs(self):
@@ -202,10 +224,12 @@ def _random_wire(rng, fcs):
     kind = rng.random()
     if kind < 0.1:
         return bytes(rng.randrange(256) for _ in range(rng.randrange(1, 12)))
-    t = rng.choice([fr.DATA, fr.DATA, fr.DATA, fr.ACK, fr.NACK, fr.CTRL])
+    t = rng.choice([fr.DATA, fr.DATA, fr.DATA, fr.ACK, fr.NACK, fr.CTRL, fr.CTRL])
     seq = rng.randrange(256) if rng.random() < 0.2 else rng.randrange(12)
     ack = rng.randrange(256) if rng.random() < 0.2 else rng.randrange(12)
     p = bytes(rng.randrange(256) for _ in range(rng.randrange(1, 65))) if t == fr.DATA else b""
+    if t == fr.CTRL and rng.random() < 0.3:
+        p = bytes([rng.choice([1, 2, 3])])          # RESET, RESET_ACK, unknown code
     w = bytearray(fr.encode(fr.Frame(t, seq, ack, p), fcs))
     if rng.random() < 0.15:
         w[rng.randrange(1, len(w) - 1)] ^= 1 << rng.randrange(8)
@@ -225,7 +249,13 @@ def test_differential_against_c(clib, seed):
     for _ in range(400):
         now += rng.randrange(0, 15)
         op = rng.random()
-        if op < 0.3:
+        if op < 0.03:
+            py.ctrl()
+            c.ctrl()
+        elif op < 0.04:
+            py.reset()
+            c.reset()
+        elif op < 0.3:
             p = bytes(rng.randrange(256) for _ in range(rng.randrange(1, 65)))
             assert py.send(p, now) == c.send(p, now)
         elif op < 0.85:
@@ -237,4 +267,30 @@ def test_differential_against_c(clib, seed):
             c.poll(now)
         assert py.take_tx() == c.take_tx()
         assert py.take_msgs() == c.take_msgs()
+        assert py.reset_acked() == c.reset_acked()
     assert py.stats() == c.stats()
+
+
+def test_reset_resynchronises_a_fresh_host(clib):
+    """A new host (sequence 0) connects to a device that already exchanged 300 messages."""
+    dev = CEnd(clib, 8, fr.CRC16, 50)
+    old = PyEnd(8, fr.CRC16, 50)
+    now = 0
+    for i in range(300):
+        now += 1
+        while old.send(bytes([i & 0xFF]), now) != 0:
+            dev.rx_bytes(old.take_tx(), now); old.rx_bytes(dev.take_tx(), now); now += 1
+        dev.rx_bytes(old.take_tx(), now); old.rx_bytes(dev.take_tx(), now)
+    assert len(dev.take_msgs()) == 300
+    new = PyEnd(8, fr.CRC16, 50)
+    new.send(b"lost", now)                      # without a reset this is "out of order" at the device
+    dev.rx_bytes(new.take_tx(), now)
+    assert dev.take_msgs() == []
+    new.reset()
+    dev.rx_bytes(new.take_tx(), now)
+    new.rx_bytes(dev.take_tx(), now)
+    assert new.reset_acked()
+    for i in range(20):
+        assert new.send(bytes([i]), now) == 0
+        dev.rx_bytes(new.take_tx(), now); new.rx_bytes(dev.take_tx(), now); now += 1
+    assert dev.take_msgs() == [bytes([i]) for i in range(20)]

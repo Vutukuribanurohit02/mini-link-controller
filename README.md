@@ -150,10 +150,82 @@ field against the actual frame size.
 W=1 reaches 12.9 %. With 1e-3 per-byte errors W=8 drops to 49 %, the expected weakness of
 Go-Back-N that selective repeat would address.
 
+## Week 4 — customer API, link health, host CLI
+
+**C API** — [`fw/include/mlc/mlc_api.h`](fw/include/mlc/mlc_api.h), version 1.0.0:
+- One `mlc_handle_t` per link endpoint, allocated by the caller (static storage is fine; the
+  library never allocates). 3,168 bytes on RV32, including a 32-message receive queue.
+- The platform plugs in through `mlc_port_t`: transmit function, millisecond clock, optional
+  lock/unlock. The FreeRTOS firmware passes a static mutex, so the stats task can read counters
+  while the link task runs the protocol.
+- Configure: `mlc_config_default`, `mlc_config_check`, `mlc_open`, `mlc_set_config` (window,
+  timeouts and thresholds change on a live link; changing the CRC type is refused with `E_STATE`
+  because the peer would no longer decode the frames).
+- Data: `mlc_send` (`E_NOSPACE` when the window is full), `mlc_recv` (`E_NOSPACE` keeps the message
+  queued when the caller's buffer is too small), `mlc_rx_bytes`, `mlc_poll`.
+- Monitor: `mlc_get_stats` (24 counters), `mlc_get_health`, `mlc_reset_stats`.
+- Every call returns an `mlc_status_t` (`fw/include/mlc/mlc_status.h`, append-only numbering).
+  `mlc_open` refuses a caller built against another major version with `E_VERSION`.
+
+**Link health** — evaluated in `mlc_poll`:
+- Each end sends a keepalive (empty CTRL frame) after 500 ms without sending anything.
+- **DOWN**: no valid frame received for 2 s.
+- **DEGRADED**: in the last 1 s period, more than 1 % of received frames failed CRC or format
+  checks, more than 5 % of DATA frames were retransmissions, or the receive queue dropped a message.
+- **UP**: otherwise. Each period also reports the RTT average and frame counts.
+
+**Sessions** — a CTRL frame with payload `RESET` restarts both sequence numbers at 0, and the
+peer answers `RESET_ACK`. Each `mlc` CLI run is a new process, so it starts with this handshake.
+Before this, the board had to be put back into link mode by hand before every host run.
+
+**Management protocol** ([`mlc_mgmt.h`](fw/include/mlc/mlc_mgmt.h)) — the first byte of every
+link message is the channel: 0 = data, 1 = management. Requests are `[1][op][tag][args]`, and
+replies are `[1][op|0x80][tag][status][payload]`. The operations are version, stats (paged to fit
+64-byte messages), health, get/set config and reset stats. The device app (`mlc_dev_service`)
+echoes channel 0 and answers channel 1. Replies that do not fit the send window wait instead of
+being dropped.
+
+**Host CLI** (`host/mlc_host/mgmt.py`, `cli.py` 0.4.0):
+```
+py -m mlc_host.cli status  --port COM4
+py -m mlc_host.cli health  --port COM4 --watch 10 --load
+py -m mlc_host.cli config  --port COM4 --window 4
+py -m mlc_host.cli stats   --port COM4 --reset
+```
+
+**Verification**
+- `test_api` (13 Unity tests, host with ASan/UBSan and RV32 under QEMU) joins two endpoints on an
+  in-memory wire with a fake clock. It covers:
+  - the API's error paths
+  - in-order delivery
+  - keepalives holding an idle link UP for 10 s, with no keepalive DOWN at exactly 2 s
+  - a cut wire going DOWN and recovering (2 health changes)
+  - bit errors turning the receiver DEGRADED and clearing again
+  - receive-queue overflow
+  - shrinking the window below the frames in flight
+  - every management op
+  - the device app under a window of 2
+  - balanced, never-nested locking
+- The Python link stays byte-identical to the C engine: the differential fuzz (40 seeds) now
+  includes keepalives, RESET and RESET_ACK. A further test reconnects a fresh host to a device
+  that has already exchanged 300 messages.
+- The Python client and every CLI command run against the real C device app (`mlc_api` +
+  `mlc_mgmt`, built as a shared library) behind the bridge model. This includes a run with 0.2 %
+  bit flips and 0.1 % byte drops.
+- Full-system simulation: the testbench sends a RESET, three data messages and a VERSION request
+  to the SoC in link mode. `link_vectors.py` checks the RESET_ACK, the ACKs, the three echoes and
+  the API 1.0.0 reply.
+- The SoC simulation also exposed a driver issue. The last bytes of a burst could wait for a
+  read's full timeout, because the UART raises an RX interrupt only at 8 bytes and has no RX
+  timeout. `uart_v2_read` now drains the FIFO every tick while it waits.
+- cppcheck + MISRA addon: clean; one new documented deviation (11.5, callback context) in
+  [docs/MISRA.md](docs/MISRA.md).
+
 ## Results
 
 | Milestone | Measured | Where |
 |---|---|---|
+| Week 4 (sim) | C API v1.0.0 + health monitor (UP/DEGRADED/DOWN) + management protocol + `mlc status/health/config` CLI; 13 API tests (host + QEMU), CLI tested against the real C device code, SoC sim LINK PASS; driver RX-tail fix (sim wire test 54 → 4 ms). Board run pending | [results/week4_api.md](results/week4_api.md) |
 | Week 1 | 100 MHz closure (WNS +0.835 ns) at 3.8 % LUTs; FreeRTOS boots; self-test matches simulation to within 12 cycles; 2.6 MB over a real wire at 625 k and 115.2 kbaud with 0 errors | [results/week1_hw.md](results/week1_hw.md) |
 | Week 2 | 85.7 % simulated goodput at W=8 (frame-overhead ceiling), 12.9 % at W=1 | [results/link_sim.md](results/link_sim.md) |
 | Week 3 (hw, custom instr.) | Q15 DSP instructions added to the RISC-V core: FIR 2,686 → 619 cyc/sample (×4.3), FFT256 269k → 67k cyc (×4.0), bit-exact, 100k-vector hw/model check 0 mismatches, timing met (WNS +0.755 ns) | [results/week3_dsp.md](results/week3_dsp.md) |

@@ -7,8 +7,9 @@
  *   3. start the interrupt-driven driver    4. start the scheduler
  * Tasks:
  *   link_echo : raw mode  - echoes every byte received on the link UART (wire tests)
- *               link mode - runs the Go-Back-N link (fw/src/link) and echoes every delivered
- *                           payload back as a link message (key 'l' on the console)
+ *               link mode - opens the link through the public API (mlc_api.h) and runs the
+ *                           device app (mlc_mgmt.h): channel 0 echoed, channel 1 = management
+ *                           requests from `mlc status / health / config` (key 'l' on the console)
  *   stats     : prints driver counters periodically
  *   heartbeat : toggles LED0
  */
@@ -16,10 +17,12 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
+#include "semphr.h"
 
 #include "uart_v2.h"
 #include "uart_v2_regs.h"
-#include "mlc_link.h"
+#include "mlc/mlc_api.h"
+#include "mlc/mlc_mgmt.h"
 #include "dsp_bench.h"
 
 #ifdef MLC_SIM
@@ -51,16 +54,11 @@ static volatile uint32_t s_wire_rounds = 0U;
 static volatile uint32_t s_stats_on    = 1U;
 static volatile uint32_t s_baud_req    = 0U;   /* console -> link task: new link baud (0 = none) */
 static uint32_t          s_link_baud   = LINK_BAUD;
-/* ---- link mode ---- */
-#define LINK_WINDOW      (8U)
-#define LINK_RTO_MS      (100U)
-#define ECHO_RING        (32U)          /* host keeps <= 16 messages unechoed, so this never fills */
-
-typedef struct { uint8_t len; uint8_t data[MLC_FRAME_MAX_PAYLOAD]; } echo_msg_t;
-
-static mlc_link_t        s_link;
-static echo_msg_t        s_ring[ECHO_RING];
-static uint32_t          s_ring_head, s_ring_tail, s_ring_drop;
+/* ---- link mode: one API handle + the device app; the mutex lets the stats task read it ---- */
+static mlc_handle_t      s_mlc;
+static mlc_dev_t         s_dev;
+static StaticSemaphore_t s_mlc_mutex_buf;
+static SemaphoreHandle_t s_mlc_mutex;
 static volatile uint32_t s_link_req  = 0U;      /* console -> link task: 1 start/restart, 2 stop */
 static volatile uint32_t s_link_mode = 0U;
 
@@ -156,57 +154,47 @@ static void wire_test(uint32_t rounds)
     }
 }
 
-static void link_tx(void *ctx, const uint8_t *wire, size_t len)
+/* platform port for mlc_api */
+static void port_tx(void *ctx, const uint8_t *wire, size_t len)
 {
     (void)ctx;
     (void)uart_v2_write(wire, len, portMAX_DELAY);
 }
-
-static void link_deliver(void *ctx, const uint8_t *p, size_t len)
+static uint32_t port_now(void *ctx)
 {
     (void)ctx;
-    if ((s_ring_head - s_ring_tail) < ECHO_RING)
-    {
-        echo_msg_t *m = &s_ring[s_ring_head % ECHO_RING];
-        m->len = (uint8_t)len;
-        for (size_t i = 0U; i < len; i++) { m->data[i] = p[i]; }
-        s_ring_head++;
-    }
-    else
-    {
-        s_ring_drop++;
-    }
+    return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
+static void port_lock(void *ctx)   { (void)ctx; (void)xSemaphoreTake(s_mlc_mutex, portMAX_DELAY); }
+static void port_unlock(void *ctx) { (void)ctx; (void)xSemaphoreGive(s_mlc_mutex); }
 
 static void link_start(void)
 {
-    const mlc_link_cfg_t cfg = { LINK_WINDOW, MLC_FCS_CRC16, LINK_RTO_MS };
-    uint8_t junk[64];
+    static const mlc_port_t port = { port_tx, port_now, port_lock, port_unlock, NULL };
+    mlc_config_t cfg;
+    uint8_t      junk[64];
     while (uart_v2_read(junk, sizeof junk, 0U) > 0U) { }      /* drop stale raw bytes */
-    s_ring_head = s_ring_tail = s_ring_drop = 0U;
-    const mlc_status_t st = mlc_link_init(&s_link, &cfg, link_tx, link_deliver, NULL);
+    (void)mlc_close(&s_mlc);                                   /* restart: 'l' again */
+    (void)mlc_config_default(&cfg);
+    mlc_status_t st = mlc_open(&s_mlc, &cfg, &port);
+    if (st == MLC_OK) { st = mlc_dev_init(&s_dev, &s_mlc); }
     s_link_mode = (st == MLC_OK) ? 1U : 0U;
-    neorv32_uart0_printf("link mode: %s (window %u, crc16, rto %u ms, echo app)\n",
-                         status_str(st), LINK_WINDOW, LINK_RTO_MS);
+    neorv32_uart0_printf("link mode: %s (API %u.%u.%u, window %u, crc16, rto %u ms, keepalive %u ms, echo + mgmt app)\n",
+                         status_str(st), mlc_version() >> 16, (mlc_version() >> 8) & 0xFFU, mlc_version() & 0xFFU,
+                         cfg.window, cfg.rto_ms, cfg.keepalive_ms);
 }
 
 static void link_step(void)
 {
     uint8_t buf[64];
     const size_t n = uart_v2_read(buf, sizeof buf, 1U);       /* at most one tick */
-    const uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
     const uint32_t t0  = cyc();
     if (n > 0U)
     {
-        mlc_link_rx_bytes(&s_link, buf, n, now);
+        mlc_rx_bytes(&s_mlc, buf, n);
     }
-    while ((s_ring_tail != s_ring_head) && (mlc_link_window_free(&s_link) > 0U))
-    {
-        const echo_msg_t *m = &s_ring[s_ring_tail % ECHO_RING];
-        if (mlc_link_send(&s_link, m->data, m->len, now) != MLC_OK) { break; }
-        s_ring_tail++;
-    }
-    mlc_link_poll(&s_link, now);
+    mlc_dev_service(&s_dev);                                   /* echo / answer, as window allows */
+    mlc_poll(&s_mlc);                                          /* retransmit, keepalive, health */
     s_link_cyc += cyc() - t0;
 }
 
@@ -312,10 +300,15 @@ static void stats_task(void *arg)
         uart_v2_get_stats(&s);
         if (s_link_mode != 0U)
         {
-            const mlc_link_stats_t *k = &s_link.stats;
-            neorv32_uart0_printf("[link] deliv=%u echoed=%u retx=%u crc=%u ooo=%u dup=%u nack=%u/%u to=%u drop=%u | ferr=%u ovr=%u irq=%u thr=%u | cpu=%u%% isr=%u%% link=%u%%\n",
-                                 k->rx_delivered, s_ring_tail, k->tx_retx, k->rx_crc_err, k->rx_out_of_order,
-                                 k->rx_dup, k->tx_nack, k->rx_nack, k->timeouts, s_ring_drop,
+            mlc_stats_t  m = { 0 };
+            mlc_health_t h = { 0 };
+            (void)mlc_get_stats(&s_mlc, &m);
+            (void)mlc_get_health(&s_mlc, &h);
+            const mlc_link_stats_t *k = &m.link;
+            neorv32_uart0_printf("[link] %s deliv=%u echoed=%u mgmt=%u retx=%u crc=%u ooo=%u dup=%u nack=%u/%u to=%u drop=%u ka=%u/%u | ferr=%u ovr=%u irq=%u thr=%u | cpu=%u%% isr=%u%% link=%u%%\n",
+                                 mlc_health_str(h.state), k->rx_delivered, s_dev.data_echoed, s_dev.mgmt_requests,
+                                 k->tx_retx, k->rx_crc_err, k->rx_out_of_order,
+                                 k->rx_dup, k->tx_nack, k->rx_nack, k->timeouts, m.msg_dropped, k->tx_ctrl, k->rx_ctrl,
                                  s.frame_err, s.rx_overrun, s.irq_count, uart_v2_get_rx_thresh(), cpu_pct, isr_pct, link_pct);
             continue;
         }
@@ -362,6 +355,7 @@ int main(void)
     }
     neorv32_gpio_pin_set(1, (st == MLC_OK) ? 1 : 0);    /* LED1 = boot ok */
 
+    s_mlc_mutex = xSemaphoreCreateMutexStatic(&s_mlc_mutex_buf);
     (void)xTaskCreateStatic(link_echo_task, "echo",  ECHO_STACK,  NULL, 3, s_echo_stack,  &s_echo_tcb);
     (void)xTaskCreateStatic(stats_task,     "stats", STATS_STACK, NULL, 2, s_stats_stack, &s_stats_tcb);
     (void)xTaskCreateStatic(heartbeat_task, "beat",  BEAT_STACK,  NULL, 1, s_beat_stack,  &s_beat_tcb);

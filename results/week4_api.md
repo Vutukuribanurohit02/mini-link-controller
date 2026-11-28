@@ -1,0 +1,62 @@
+# Week 4: customer API, link health and the `mlc` CLI
+
+## What was built
+
+| Part | Files | Notes |
+|---|---|---|
+| Public C API v1.0.0 | `fw/include/mlc/mlc_api.h`, `fw/src/api/mlc_api.c` | caller-allocated handle (3,168 B on RV32), platform port (tx, ms clock, lock), configure / data / monitor calls, status codes, major-version check |
+| Health monitor | `mlc_poll()` | 500 ms keepalives; DOWN after 2 s without a valid frame; DEGRADED above 1 % bad frames, 5 % retransmissions or any receive-queue drop per 1 s period |
+| Session reset | `mlc_link_send_reset()` (C), `Link.send_reset()` (Python) | CTRL RESET / RESET_ACK: both sequence numbers restart at 0, so each CLI run can connect without a manual restart on the board |
+| Management protocol + device app | `fw/include/mlc/mlc_mgmt.h`, `fw/src/api/mlc_mgmt.c` | channel byte (0 data, 1 management); version, paged stats, health, get/set config, reset stats |
+| Firmware | `fw/app/boot/main.c` | link mode runs through the API and the device app; a static FreeRTOS mutex guards the handle |
+| Host | `host/mlc_host/mgmt.py`, `cli.py` 0.4.0 | `mlc status / health [--watch --load] / config / stats [--reset] / version` |
+
+Code size on RV32IMC (API + management, `riscv-none-elf-gcc` 14.2): 3,799 bytes at `-Os`, 4,779 bytes at `-O2`.
+
+## Verification before the board
+
+| Level | Test | Result |
+|---|---|---|
+| Host (ASan/UBSan) | `test_api`: 13 Unity tests (error paths, ordering, keepalive/DOWN/recovery, DEGRADED under bit errors, queue overflow, live window change, every management op, device app with window 2, lock balance) | 13/13 pass; all 6 suites pass |
+| RV32 under QEMU | same 6 suites, cross-compiled | 6/6 pass |
+| Python vs C | differential fuzz, 40 seeds: keepalives, RESET and RESET_ACK added, byte-identical wire output and identical 20 counters | pass |
+| Python vs C | fresh host reconnects to a device after 300 messages | pass |
+| Python vs C device app | `Endpoint` and every CLI command against `mlc_api` + `mlc_mgmt` built as a shared library, behind the bridge model; includes 0.2 % bit flips + 0.1 % drops | 74/74 host tests pass |
+| Static analysis | cppcheck + MISRA addon | clean; new deviation 11.5 documented |
+| Full-system sim | RESET + 3 data messages + VERSION request into the SoC in link mode | SOC PASS, LINK PASS |
+
+### Full-system simulation
+
+The firmware ran on the simulated NEORV32 + UART v2 SoC (GHDL netlist in Icarus), with no
+board involved. The testbench sent a CTRL RESET, three data-channel messages and one VERSION
+request. Console:
+
+    link mode: ok (API 1.0.0, window 8, crc16, rto 100 ms, keepalive 500 ms, echo + mgmt app)
+    [link] UP deliv=4 echoed=3 mgmt=1 retx=0 crc=0 ooo=0 dup=0 nack=0/0 to=0 drop=0 ka=1/1 | ...
+    SOC PASS
+    link check: 208 bytes from FPGA, 9 frames, 0 bad, reset ack 1, acked 4/4, echoed 3/3,
+                mgmt VERSION reply ok, keepalives 0 -> LINK PASS
+
+`ka=1/1` counts the RESET received and the RESET_ACK sent. The 4 ms test window is shorter than
+the 500 ms keepalive interval, so no keepalive appears. The wire test passed in 4 ms, the same as
+before. The DSP bench cycle counts are unchanged.
+
+### Driver fix found by the simulation
+
+With the Week 4 firmware, the simulated wire test took 54 ms instead of 4 ms. The bytes were
+all correct, but one read waited for its full 50 ms timeout.
+
+The cause is in the driver. The UART interrupt fires only when 8 bytes are waiting, and the
+UART has no RX timeout. When the reader drained part of a burst before blocking, the last few
+bytes sat in the FIFO below the threshold and raised no interrupt. They were collected only
+when the read timed out.
+
+The new firmware changed the code timing enough to expose this. The Week 2 firmware happened to
+line up with the 8-byte boundaries.
+
+`uart_v2_read` now waits in one-tick slices and drains the FIFO after each one. A tail is
+therefore picked up within 1 ms, and a non-blocking read behaves as before.
+
+## On the board
+
+(pending: steps in [hw/BRINGUP.md](../hw/BRINGUP.md) section 7)

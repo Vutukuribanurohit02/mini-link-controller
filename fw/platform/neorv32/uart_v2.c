@@ -13,6 +13,7 @@
 #define RX_SB_BYTES   (1024U)
 #define TX_SB_BYTES   (1024U)
 #define ISR_BATCH     (16U)
+#define RX_SLICE_TICKS ((TickType_t)1)   /* uart_v2_read: drain at least this often while waiting */
 #define RX_THRESH_DEF (8U)        /* RX interrupt once 8 bytes wait; the task drains the rest */
 #define HW_FIFO_DEPTH (16U)
 
@@ -179,12 +180,23 @@ size_t uart_v2_read(uint8_t *data, size_t len, TickType_t timeout)
 
     if ((data != NULL) && (s_rx_sb != NULL))
     {
+        /* The RX interrupt fires only at the FIFO threshold and the UART has no RX timeout, so the
+         * last few bytes of a burst may sit in the FIFO without an interrupt. Wait in one-tick
+         * slices and drain the FIFO after each, so such a tail is picked up within 1 ms instead of
+         * at the end of the caller's whole timeout. */
+        TimeOut_t  to;
+        TickType_t left = timeout;
+        vTaskSetTimeOutState(&to);
         rx_drain();
-        n = xStreamBufferReceive(s_rx_sb, data, len, timeout);
-        if (n == 0U)
+        n = xStreamBufferReceive(s_rx_sb, data, len, 0U);
+        while ((n == 0U) && (xTaskCheckForTimeOut(&to, &left) == pdFALSE))
         {
-            rx_drain();                                       /* bytes below the threshold */
-            n = xStreamBufferReceive(s_rx_sb, data, len, 0U);
+            n = xStreamBufferReceive(s_rx_sb, data, len, (left < RX_SLICE_TICKS) ? left : RX_SLICE_TICKS);
+            if (n == 0U)
+            {
+                rx_drain();                                   /* bytes below the threshold */
+                n = xStreamBufferReceive(s_rx_sb, data, len, 0U);
+            }
         }
     }
     return n;

@@ -128,6 +128,21 @@ static void handle_data(mlc_link_t *l, const mlc_frame_t *f)
     }
 }
 
+static void restart_session(mlc_link_t *l)
+{
+    l->base        = 0U;
+    l->next        = 0U;
+    l->timer_on    = 0U;
+    l->rto_cur     = l->cfg.rto_ms;
+    l->rx_expected = 0U;
+    l->nack_sent   = 0U;
+}
+
+static uint8_t ctrl_code(const mlc_frame_t *f)
+{
+    return ((f->type == (uint8_t)MLC_FT_CTRL) && (f->len >= 1U)) ? f->payload[0] : 0U;
+}
+
 static void handle_frame(mlc_link_t *l, const uint8_t *raw, size_t n, uint32_t now)
 {
     mlc_frame_t        f;
@@ -144,8 +159,24 @@ static void handle_frame(mlc_link_t *l, const uint8_t *raw, size_t n, uint32_t n
     }
     else
     {
+        const uint8_t code = ctrl_code(&f);
         l->stats.rx_frames++;
-        handle_ack(l, f.ack, now);                 /* piggybacked or explicit */
+        if (code == (uint8_t)MLC_CTRL_RESET)
+        {
+            static const uint8_t ack_code[1] = { (uint8_t)MLC_CTRL_RESET_ACK };
+            restart_session(l);                    /* its ACK field belongs to the old session */
+            send_frame(l, (uint8_t)MLC_FT_CTRL, 0U, ack_code, 1U);
+            l->stats.tx_ctrl++;
+        }
+        else if (code == (uint8_t)MLC_CTRL_RESET_ACK)
+        {
+            restart_session(l);
+            l->reset_acked = 1U;
+        }
+        else
+        {
+            handle_ack(l, f.ack, now);             /* piggybacked or explicit */
+        }
         switch ((mlc_frame_type_t)f.type)
         {
             case MLC_FT_DATA:
@@ -162,7 +193,8 @@ static void handle_frame(mlc_link_t *l, const uint8_t *raw, size_t n, uint32_t n
                 }
                 break;
             case MLC_FT_CTRL:
-                break;                             /* handled by the API layer (Week 4) */
+                l->stats.rx_ctrl++;                /* keepalive: its ACK was processed above */
+                break;
             default:
                 l->stats.rx_bad_frame++;
                 break;
@@ -197,6 +229,7 @@ mlc_status_t mlc_link_init(mlc_link_t *l, const mlc_link_cfg_t *cfg,
         l->rto_cur     = cfg->rto_ms;
         l->rx_expected = 0U;
         l->nack_sent   = 0U;
+        l->reset_acked = 0U;
         l->stats       = (mlc_link_stats_t){ 0 };
         st = mlc_deframer_init(&l->deframer, l->rx_raw, sizeof l->rx_raw);
     }
@@ -284,12 +317,57 @@ void mlc_link_poll(mlc_link_t *l, uint32_t now_ms)
     }
 }
 
+void mlc_link_send_ctrl(mlc_link_t *l)
+{
+    if (l != NULL)
+    {
+        send_frame(l, (uint8_t)MLC_FT_CTRL, 0U, NULL, 0U);
+        l->stats.tx_ctrl++;
+    }
+}
+
+void mlc_link_send_reset(mlc_link_t *l)
+{
+    static const uint8_t code[1] = { (uint8_t)MLC_CTRL_RESET };
+    if (l != NULL)
+    {
+        restart_session(l);
+        l->reset_acked = 0U;
+        send_frame(l, (uint8_t)MLC_FT_CTRL, 0U, code, 1U);
+        l->stats.tx_ctrl++;
+    }
+}
+
+int mlc_link_reset_acked(const mlc_link_t *l)
+{
+    return ((l != NULL) && (l->reset_acked != 0U)) ? 1 : 0;
+}
+
+mlc_status_t mlc_link_set_window(mlc_link_t *l, uint8_t window)
+{
+    mlc_status_t st = MLC_OK;
+    if (l == NULL)
+    {
+        st = MLC_E_NULL;
+    }
+    else if ((window == 0U) || (window > MLC_LINK_MAX_WINDOW))
+    {
+        st = MLC_E_ARG;
+    }
+    else
+    {
+        l->cfg.window = window;
+    }
+    return st;
+}
+
 uint32_t mlc_link_window_free(const mlc_link_t *l)
 {
     uint32_t n = 0U;
     if (l != NULL)
     {
-        n = (uint32_t)l->cfg.window - (uint32_t)outstanding(l);
+        const uint32_t out = (uint32_t)outstanding(l);
+        n = (out < (uint32_t)l->cfg.window) ? ((uint32_t)l->cfg.window - out) : 0U;
     }
     return n;
 }

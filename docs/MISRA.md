@@ -19,4 +19,5 @@ House rules:
 | 10.1 | `fw/src/dsp/mlc_xdsp.h` | Same fixed-point shift/rounding as above, in the C model of the custom instructions. |
 | 2.7 (unused parameter) | `fw/src/dsp/mlc_xdsp.h` | With `MLC_XDSP_HW` the intrinsics pass their parameters to inline assembly as operands; cppcheck does not parse asm operand lists. |
 | 19.2 (union) | `fw/src/dsp/mlc_dsp_x.h` | The FIR delay line is read as packed 32-bit pairs (one `lw` feeds one `dmac`) and written as Q15 samples. GCC defines union type punning; a copy through `memcpy` would cost a call or byte loads per pair on RV32. Confined to one type; covered by bit-exactness tests against the reference FIR. |
+| 11.5 (cast from `void *`) | `fw/src/api/mlc_api.c` (`on_tx`, `on_deliver`) | The link engine is a reusable C library, so its callbacks take a `void *ctx`. The API layer always registers its own `mlc_handle_t` as that context, so the cast back is to the original type. Two call sites, both covered by the API unit tests. |
 | 2.5 (unused macro) | `MLC_STUFF_MAX_ENCODED` | Part of the public buffer-sizing contract, used by callers and tests outside the analysed TU. |

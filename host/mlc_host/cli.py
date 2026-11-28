@@ -6,7 +6,12 @@
     mlc bridge faults --port COM4 --flip-ppm 1000 --drop-ppm 0 --seed 7
     mlc link --port COM4 --sweep --faults 0/0 1000/0 --out results/link_hw.md   # FPGA in link mode ('l')
 
-The configure / manage / monitor commands for the board arrive with mlc_api.h (Milestone 4).
+Configure / manage / monitor the board over the link (board in link mode, key 'L'):
+    mlc status  --port COM4                 # version, configuration, health, counters
+    mlc health  --port COM4 [--watch 10 --load]
+    mlc config  --port COM4 --window 4 [--rto 200]
+    mlc stats   --port COM4 [--reset]
+    mlc version --port COM4
 """
 from __future__ import annotations
 
@@ -16,9 +21,9 @@ import sys
 import time
 
 from .bridge import BOTH, Bridge, safe_payload
-from . import linktest
+from . import linktest, mgmt
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 
 def _open(args) -> Bridge:
@@ -152,6 +157,115 @@ def cmd_bench(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- configure / manage / monitor
+def _mgmt(args):
+    br = _open(args)
+    br.zero()
+    br.read_available()
+    ep = mgmt.Endpoint(br.write, br.read_available, rto_ms=args.rto)
+    ep.connect()
+    return br, ep
+
+
+def _health_line(h: mgmt.Health) -> str:
+    return (f"health {h.state:8s} | frames ok {h.frames_ok} bad {h.frames_bad} "
+            f"({h.frame_err_ppm / 10000:.2f} % errors) | retransmits {h.retx_ppm / 10000:.2f} % | "
+            f"rtt {h.rtt_avg_ms} ms | last rx {h.ms_since_rx} ms ago | drops {h.drops}")
+
+
+def _print_config(c: mgmt.Config) -> None:
+    print(f"config  window {c.window}, {'CRC-32' if c.fcs else 'CRC-16'}, rto {c.rto_ms} ms, keepalive "
+          f"{c.keepalive_ms} ms, down after {c.down_after_ms} ms, degraded above "
+          f"{c.degraded_frame_err_ppm / 10000:g} % frame errors or {c.degraded_retx_ppm / 10000:g} % retransmits")
+
+
+def cmd_version(args) -> int:
+    br, ep = _mgmt(args)
+    try:
+        v = ep.version()
+        print(f"board API {v['major']}.{v['minor']}.{v['patch']}, max message {v['max_message']} bytes; host tool {VERSION}")
+    finally:
+        br.close()
+    return 0
+
+
+def cmd_status(args) -> int:
+    br, ep = _mgmt(args)
+    try:
+        v = ep.version()
+        print(f"board   API {v['major']}.{v['minor']}.{v['patch']} on {args.port}")
+        _print_config(ep.get_config())
+        print(_health_line(ep.health()))
+        s = ep.stats()
+        print(f"counters msgs in {s['msg_received']} out {s['msg_sent']} dropped {s['msg_dropped']} | "
+              f"frames rx {s['rx_frames']} crc {s['rx_crc_err']} bad {s['rx_bad_frame']} | "
+              f"retx {s['tx_retx']} timeouts {s['timeouts']} | keepalives rx {s['rx_ctrl']} | "
+              f"health changes {s['health_changes']}")
+    finally:
+        br.close()
+    return 0
+
+
+def cmd_board_stats(args) -> int:
+    br, ep = _mgmt(args)
+    try:
+        for k, v in ep.stats().items():
+            print(f"{k:16s} {v}")
+        if args.reset:
+            ep.reset_stats()
+            print("counters reset")
+    finally:
+        br.close()
+    return 0
+
+
+def cmd_health(args) -> int:
+    br, ep = _mgmt(args)
+    try:
+        end = time.monotonic() + args.watch
+        n = 0
+        while True:
+            try:
+                print(_health_line(ep.health()), flush=True)
+            except TimeoutError:
+                print("health  no reply from the board in 2 s (wire out? the board's view is on its [link] line)", flush=True)
+            if time.monotonic() >= end:
+                break
+            t_next = time.monotonic() + 1.0
+            while time.monotonic() < t_next:      # keep the link busy (or just alive) until the next sample
+                if args.load and ep.link.window_free() > 0 and ep.link.outstanding() < 4:
+                    ep.send(bytes([mgmt.CHAN_DATA]) + n.to_bytes(4, "little") + bytes(59))
+                    n += 1
+                if not ep.pump():
+                    time.sleep(0.001)
+                ep.rx.clear()
+                ep.data.clear()
+    finally:
+        br.close()
+    return 0
+
+
+def cmd_config(args) -> int:
+    br, ep = _mgmt(args)
+    try:
+        c = ep.get_config()
+        changes = {"window": args.window, "rto_ms": args.board_rto, "keepalive_ms": args.keepalive,
+                   "down_after_ms": args.down_after}
+        changes = {k: v for k, v in changes.items() if v is not None}
+        for k, v in changes.items():
+            setattr(c, k, v)
+        try:
+            if changes:
+                c = ep.set_config(c)
+        except mgmt.MgmtError as e:
+            print(f"error: {e}")
+            return 2
+        _print_config(c)
+    finally:
+        br.close()
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="mlc", description="Mini Link Controller host tool")
     ap.add_argument("--version", action="version", version=f"mlc {VERSION}")
@@ -191,6 +305,24 @@ def main(argv=None) -> int:
     lk.add_argument("--out", help="write the markdown table here")
     lk.add_argument("--no-batch", action="store_true", help="one serial write per frame (the old behaviour)")
 
+    def board(name, fn, helptext):
+        p = sub.add_parser(name, help=helptext)
+        common(p)
+        p.add_argument("--rto", type=int, default=150, help="laptop retransmit timeout, ms")
+        p.set_defaults(fn=fn)
+        return p
+
+    board("version", cmd_version, "board API version")
+    board("status", cmd_status, "version, configuration, health and counters in one view")
+    p = board("stats", cmd_board_stats, "all counters"); p.add_argument("--reset", action="store_true")
+    p = board("health", cmd_health, "link health (UP / DEGRADED / DOWN)")
+    p.add_argument("--watch", type=int, default=0, help="keep sampling once a second for N seconds")
+    p.add_argument("--load", action="store_true", help="send data-channel traffic while watching")
+    p = board("config", cmd_config, "show or change the board's link configuration")
+    p.add_argument("--window", type=int)
+    p.add_argument("--keepalive", type=int, help="ms (0 = off)")
+    p.add_argument("--down-after", dest="down_after", type=int, help="ms")
+    p.add_argument("--rto-ms", dest="board_rto", type=int, help="board retransmit timeout, ms")
     bn = sub.add_parser("bench", help="CPU cost of the Python link endpoint (no hardware)")
     bn.set_defaults(fn=cmd_bench)
     bn.add_argument("--msgs", type=int, default=3000)

@@ -30,6 +30,10 @@
 #include "mlc_stuff.h"
 
 #define MLC_LINK_MAX_WINDOW   (8U)
+
+/* CTRL frame payload byte 0 (an empty CTRL frame is a keepalive) */
+#define MLC_CTRL_RESET        (0x01U)   /**< peer restarted its session: restart ours, answer RESET_ACK */
+#define MLC_CTRL_RESET_ACK    (0x02U)
 #define MLC_LINK_RTO_MAX_MULT (8U)
 
 typedef void (*mlc_link_tx_fn)(void *ctx, const uint8_t *wire, size_t len);
@@ -62,6 +66,8 @@ typedef struct
     uint32_t rtt_max_ms;
     uint32_t rtt_sum_ms;
     uint32_t rtt_samples;
+    uint32_t tx_ctrl;          /**< CTRL frames sent (keepalives) */
+    uint32_t rx_ctrl;          /**< CTRL frames received */
 } mlc_link_stats_t;
 
 typedef struct
@@ -88,6 +94,7 @@ typedef struct
     /* receiver */
     uint8_t              rx_expected;
     uint8_t              nack_sent;
+    uint8_t              reset_acked;  /**< set when the peer answered our RESET */
     mlc_deframer_t       deframer;
     uint8_t              rx_raw[MLC_FRAME_MAX_RAW];
     mlc_link_stats_t     stats;
@@ -104,6 +111,20 @@ void mlc_link_rx_bytes(mlc_link_t *l, const uint8_t *data, size_t len, uint32_t 
 
 /** Run the retransmit timer. */
 void mlc_link_poll(mlc_link_t *l, uint32_t now_ms);
+
+/** Send a CTRL frame (no payload). It carries the cumulative ACK like every frame and tells the
+ *  peer the link is alive; used for keepalives by the API layer. */
+void mlc_link_send_ctrl(mlc_link_t *l);
+
+/** Start a new session: drop unacknowledged frames, restart both sequence numbers at 0 and ask
+ *  the peer to do the same (CTRL RESET). mlc_link_reset_acked() turns 1 when the peer has answered.
+ *  Used when a host connects to a device whose session state it does not know. */
+void mlc_link_send_reset(mlc_link_t *l);
+int  mlc_link_reset_acked(const mlc_link_t *l);
+
+/** Change the send window (1..MLC_LINK_MAX_WINDOW) at any time; frames already in flight beyond a
+ *  smaller window simply drain. @return MLC_OK, MLC_E_NULL or MLC_E_ARG. */
+mlc_status_t mlc_link_set_window(mlc_link_t *l, uint8_t window);
 
 /** Free slots in the send window. */
 uint32_t mlc_link_window_free(const mlc_link_t *l);

@@ -11,3 +11,5 @@ misra-c2012-10.1:fw/src/dsp/mlc_xdsp.h
 misra-c2012-2.7:fw/src/dsp/mlc_xdsp.h
 # 19.2: the FIR delay line is viewed both as Q15 samples and as packed 32-bit pairs (union).
 misra-c2012-19.2:fw/src/dsp/mlc_dsp_x.h
+# 11.5: the link engine hands its callbacks a void *ctx; the API layer registers its own handle there.
+misra-c2012-11.5:fw/src/api/mlc_api.c

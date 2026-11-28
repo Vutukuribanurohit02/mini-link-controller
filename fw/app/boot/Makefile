@@ -11,6 +11,8 @@ APP_INC = -I . -I $(ROOT)/fw/platform/neorv32 -I $(ROOT)/fw/include
 # link layer (pure C11, the same sources the host/QEMU unit tests use)
 APP_SRC += $(wildcard $(ROOT)/fw/src/link/*.c)
 APP_INC += -I $(ROOT)/fw/src/link
+# public API + device app (Week 4)
+APP_SRC += $(wildcard $(ROOT)/fw/src/api/*.c)
 # DSP (Week 3) + on-target benchmark with the NumPy golden vectors
 APP_SRC += $(wildcard $(ROOT)/fw/src/dsp/*.c) dsp_bench.c
 APP_INC += -I $(ROOT)/fw/src/dsp -I $(ROOT)/fw/tests/dsp

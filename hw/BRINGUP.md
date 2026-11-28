@@ -97,3 +97,34 @@ Wiring and bridge flashing: [stm32/bridge/README.md](../stm32/bridge/README.md).
    ```
    Every echoed payload is compared with what was sent. Press `l` again before each new run
    (both ends restart their sequence numbers at 0).
+
+## 7. Customer API, link health and the `mlc` CLI (Week 4)
+
+Same wiring as section 6. The bitstream does not change, only the firmware.
+
+1. Build and upload the firmware (section 3). In Tera Term press **`L`**:
+   `link mode: ok (API 1.0.0, window 8, crc16, rto 100 ms, keepalive 500 ms, echo + mgmt app)`.
+   The `[link]` line now starts with the health state, `DOWN` until the laptop connects. It also
+   shows `mgmt=` (requests answered) and `ka=sent/received` (keepalives).
+2. On the laptop (from `C:\dev\mlc\host`):
+   ```
+   py -m mlc_host.cli status --port COM4
+   py -m mlc_host.cli config --port COM4 --window 4
+   py -m mlc_host.cli config --port COM4 --window 9      # must be refused: E_ARG, window stays 4
+   py -m mlc_host.cli health --port COM4 --watch 10 --load
+   ```
+   Each command starts a new session (CTRL RESET), so there is no need to press `L` again between
+   runs.
+3. Health under faults (the bridge injects them; laptop CPU and board firmware stay unchanged):
+   ```
+   py -m mlc_host.cli bridge faults --port COM4 --flip-ppm 3000 --drop-ppm 0 --seed 3
+   py -m mlc_host.cli health --port COM4 --watch 10 --load    # expect DEGRADED, errors > 1 %
+   py -m mlc_host.cli bridge faults --port COM4 --flip-ppm 0 --drop-ppm 0
+   py -m mlc_host.cli health --port COM4 --watch 5 --load     # back to UP
+   ```
+4. DOWN detection: run `health --watch 30`, pull the JA1 wire for about 5 s, then put it back.
+   Expect DOWN on the board within about 2 s of pulling the wire and UP again after reconnecting.
+   The board's own view is the first word of the Tera Term `[link]` line. While the wire is out the
+   CLI prints `no reply from the board`.
+5. Regression: `py -m mlc_host.cli link --port COM4 --window 8 --msgs 5000` should still give about
+   the Week 2 fix goodput (46.7 kB/s). The API layer adds a mutex and the device app per pass.
