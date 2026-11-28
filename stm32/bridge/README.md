@@ -54,3 +54,8 @@ mlc bridge ping  --port COM4
 mlc bridge echo  --port COM4 --bytes 1048576     # FPGA echo firmware on the far side
 mlc bridge stats --port COM4
 ```
+
+## Measured
+
+1 MiB through laptop → bridge → FPGA echo → bridge → laptop at 625 kbaud: 0 byte errors,
+0 overruns / framing errors / ring overflows on both boards. Details: [results/week2_bridge.md](../../results/week2_bridge.md).

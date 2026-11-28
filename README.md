@@ -156,5 +156,6 @@ Go-Back-N that selective repeat would address.
 |---|---|---|
 | Week 1 | 100 MHz closure (WNS +0.835 ns) at 3.8 % LUTs; FreeRTOS boots; self-test matches simulation to within 12 cycles; 2.6 MB over a real wire at 625 k and 115.2 kbaud with 0 errors | [results/week1_hw.md](results/week1_hw.md) |
 | Week 2 | 85.7 % simulated goodput at W=8 (frame-overhead ceiling), 12.9 % at W=1 | [results/link_sim.md](results/link_sim.md) |
+| Week 2 (hw) | STM32 bridge: 1 MiB laptop→STM32→FPGA→STM32→laptop, 0 errors on every counter, 33.3 kB/s with 1 KiB in flight | [results/week2_bridge.md](results/week2_bridge.md) |
 
 Throughput on hardware, CPU load and DSP cycle counts are added as those milestones land.
