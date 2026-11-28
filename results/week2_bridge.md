@@ -25,4 +25,6 @@ ST-LINK virtual COM port (COM4, 921600). Fault injection off.
 The first attempt failed (1 byte back, with a framing error) because the FPGA had lost power and
 its bitstream; after reprogramming and re-uploading the firmware the run passed unchanged.
 
+![Setup: Nexys A7 (top) and B-L4S5I-IOT01A bridge (bottom); teal/red = JA1/JA2 to D0/D1, white = GND to GND](../docs/media/week2_bridge_setup.jpg)
+
 ![Bridge echo: 1 MiB, PASS, 0 errors on every counter](../docs/media/week2_bridge_echo.png)

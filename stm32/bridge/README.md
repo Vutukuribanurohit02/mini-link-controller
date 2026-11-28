@@ -23,6 +23,8 @@ reproduced from its seed. Register-level CMSIS (vendored under `stm32/cmsis`), n
 Both boards are 3.3 V. Remove the JA1↔JA2 loop wire first. The two boards are powered from their
 own USB cables; the GND wire gives them a common reference.
 
+![Wired setup](../../docs/media/week2_bridge_setup.jpg)
+
 ## Build and flash
 
 ```bash
