@@ -50,6 +50,16 @@ jobs:
       - name: Build NEORV32 boot firmware (FreeRTOS + UART v2 driver)
         run: make -C fw/app/boot exe
 
+  stm32-bridge:
+    name: STM32 bridge firmware (Cortex-M4)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - run: make -C stm32/bridge
+      - uses: actions/upload-artifact@v4
+        with: { name: bridge.bin, path: stm32/bridge/build/bridge.bin }
+
   static-analysis:
     name: cppcheck + MISRA addon
     runs-on: ubuntu-24.04
