@@ -63,6 +63,23 @@ static uint32_t          s_ring_head, s_ring_tail, s_ring_drop;
 static volatile uint32_t s_link_req  = 0U;      /* console -> link task: 1 start/restart, 2 stop */
 static volatile uint32_t s_link_mode = 0U;
 
+/* ---- CPU-load profiling (mcycle) ----
+ * idle : cycles the idle task ran back to back (idle hook called again within 2000 cycles)
+ * isr  : cycles inside uart_v2_isr() (excludes the FreeRTOS trap entry/exit around it)
+ * link : cycles in link processing (deframe/CRC/ACK/send/poll), excluding the blocking read */
+static volatile uint32_t s_idle_cyc, s_isr_cyc, s_link_cyc;
+
+static inline uint32_t cyc(void) { return neorv32_cpu_csr_read(CSR_MCYCLE); }
+
+void vApplicationIdleHook(void)
+{
+    static uint32_t last;
+    const uint32_t t = cyc();
+    const uint32_t d = t - last;
+    last = t;
+    if (d < 2000U) { s_idle_cyc += d; }
+}
+
 static StackType_t  s_stats_stack[STATS_STACK];
 static StackType_t  s_beat_stack[BEAT_STACK];
 static StaticTask_t s_echo_tcb, s_stats_tcb, s_beat_tcb;
@@ -177,6 +194,7 @@ static void link_step(void)
     uint8_t buf[64];
     const size_t n = uart_v2_read(buf, sizeof buf, 1U);       /* at most one tick */
     const uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    const uint32_t t0  = cyc();
     if (n > 0U)
     {
         mlc_link_rx_bytes(&s_link, buf, n, now);
@@ -188,6 +206,7 @@ static void link_step(void)
         s_ring_tail++;
     }
     mlc_link_poll(&s_link, now);
+    s_link_cyc += cyc() - t0;
 }
 
 static void link_echo_task(void *arg)
@@ -262,24 +281,32 @@ static void stats_task(void *arg)
 {
     (void)arg;
     TickType_t last = xTaskGetTickCount();
+    uint32_t   i0 = s_idle_cyc, r0 = s_isr_cyc, k0 = s_link_cyc, c0 = cyc();
     for (;;)
     {
         vTaskDelayUntil(&last, pdMS_TO_TICKS(STATS_PERIOD_MS));
+        const uint32_t c1 = cyc(), i1 = s_idle_cyc, r1 = s_isr_cyc, k1 = s_link_cyc;
+        const uint32_t per = (c1 - c0) / 100U;                    /* cycles per percent */
+        const uint32_t idle_pct = (per != 0U) ? ((i1 - i0) / per) : 0U;
+        const uint32_t cpu_pct  = (idle_pct < 100U) ? (100U - idle_pct) : 0U;
+        const uint32_t isr_pct  = (per != 0U) ? ((r1 - r0) / per) : 0U;
+        const uint32_t link_pct = (per != 0U) ? ((k1 - k0) / per) : 0U;
+        i0 = i1; r0 = r1; k0 = k1; c0 = c1;
         uart_v2_stats_t s;
         if (s_stats_on == 0U) { continue; }
         uart_v2_get_stats(&s);
         if (s_link_mode != 0U)
         {
             const mlc_link_stats_t *k = &s_link.stats;
-            neorv32_uart0_printf("[link] deliv=%u echoed=%u retx=%u crc=%u ooo=%u dup=%u nack=%u/%u to=%u drop=%u | ferr=%u ovr=%u\n",
+            neorv32_uart0_printf("[link] deliv=%u echoed=%u retx=%u crc=%u ooo=%u dup=%u nack=%u/%u to=%u drop=%u | ferr=%u ovr=%u | cpu=%u%% isr=%u%% link=%u%%\n",
                                  k->rx_delivered, s_ring_tail, k->tx_retx, k->rx_crc_err, k->rx_out_of_order,
                                  k->rx_dup, k->tx_nack, k->rx_nack, k->timeouts, s_ring_drop,
-                                 s.frame_err, s.rx_overrun);
+                                 s.frame_err, s.rx_overrun, cpu_pct, isr_pct, link_pct);
             continue;
         }
-        neorv32_uart0_printf("[stats] rx=%u tx=%u ovr=%u ferr=%u txovf=%u swdrop=%u irq=%u\n",
+        neorv32_uart0_printf("[stats] rx=%u tx=%u ovr=%u ferr=%u txovf=%u swdrop=%u irq=%u | cpu=%u%% isr=%u%%\n",
                              s.rx_bytes, s.tx_bytes, s.rx_overrun, s.frame_err,
-                             s.tx_overflow, s.rx_sw_drop, s.irq_count);
+                             s.tx_overflow, s.rx_sw_drop, s.irq_count, cpu_pct, isr_pct);
     }
 }
 
@@ -337,7 +364,9 @@ void freertos_risc_v_application_interrupt_handler(void)
     const uint32_t mcause = neorv32_cpu_csr_read(CSR_MCAUSE);
     if (mcause == TRAP_CODE_MEI)
     {
+        const uint32_t t0 = cyc();
         uart_v2_isr();
+        s_isr_cyc += cyc() - t0;
     }
     else
     {
