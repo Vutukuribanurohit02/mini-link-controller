@@ -13,6 +13,19 @@ Measured 2026-11-27, Vivado 2025.2 ML Standard, non-project flow (`hw/vivado/bui
 Timing: WNS +0.835 ns, WHS +0.035 ns, 0 failing endpoints of 5,384. DRC: 0 errors.
 
 ## Boot (FreeRTOS app via NEORV32 UART bootloader, console 19200 8N1)
+
+    << Mini Link Controller >> FreeRTOS V11.3.3, clk 100000000 Hz
+    uart_v2 probe     : ok (ID 0x55410002)
+    uart_v2 loopback  : ok (32 bytes, 51266 cycles)
+    uart_v2 start     : ok (div 10 = 625000 baud)
+    scheduler start
+    [stats] rx=0 tx=0 ovr=0 ferr=0 txovf=0 swdrop=0 irq=0
+
 - Firmware image: 11,732 bytes
 - Loopback self-test: 51,266 cycles on hardware vs 51,254 in full-system simulation (12 cycles, 0.02%)
 - Link pins idle (nothing on JA yet): all error counters 0
+- LEDs: LED1 on (boot ok), LED0 blinking (FreeRTOS heartbeat task, toggles every 500 ms)
+
+![Hardware boot console](../docs/media/week1_hw_console.png)
+
+![Nexys A7 running the SoC: DONE, LED1 boot-ok, LED0 heartbeat](../docs/media/week1_board.jpg)
