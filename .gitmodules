@@ -7,3 +7,6 @@
 [submodule "third_party/neorv32"]
 	path = third_party/neorv32
 	url = https://github.com/stnolting/neorv32.git
+[submodule "hw/ext/fpga-portfolio"]
+	path = hw/ext/fpga-portfolio
+	url = https://github.com/Vutukuribanurohit02/fpga-portfolio

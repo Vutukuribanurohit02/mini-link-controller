@@ -18,9 +18,10 @@ fw/                 firmware (C11, CMake)
   src/health/       link statistics (M4)
   platform/         qemu_virt/ (CI), neorv32/ (FPGA, M1), host/
   tests/unit/       Unity tests, built for host and for RV32 under QEMU
-hw/                 RTL: xbus2apb_bridge.sv + self-checking testbench; Vivado project (M1)
+hw/                 RTL: xbus2apb_bridge.sv, UART v2 testbench, Vivado project (M1)
+  ext/fpga-portfolio  submodule: Project 1 UART (v1 → v2 is developed there)
 host/               Python host tool (mlc_host): framing/CRC mirror, link client, CLI
-docs/               architecture/plan, MISRA notes
+docs/               architecture/plan, UART v2 register spec, MISRA notes
 scripts/            bootstrap.sh (pinned submodules)
 third_party/        Unity v2.6.1, FreeRTOS-Kernel V11.3.3, NEORV32 (pinned commit)
 ```
