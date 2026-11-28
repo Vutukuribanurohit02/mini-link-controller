@@ -19,6 +19,6 @@ module tb_cfu_netlist;
       #1; if (res!==e) begin bad=bad+1; if (bad<4) $display("MISMATCH op %0d a %h b %h got %h exp %h",op,a,b,res,e); end
       n=n+1; inst=32'h33; @(posedge clk); #1;
     end
-    $display("cfu netlist: %0d vectors, %0d mismatches", n, bad); $display(bad == 0 && n > 0 ? "CFU NETLIST PASS" : "CFU NETLIST FAIL"); $finish;
+    $display("cfu netlist: %0d vectors, %0d mismatches", n, bad); if (bad == 0 && n > 0) $display("CFU NETLIST PASS"); else $display("CFU NETLIST FAIL"); $finish;
   end
 endmodule
