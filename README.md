@@ -247,6 +247,7 @@ the link and the checker, and each one must turn the run into FAIL.
 
 | Milestone | Measured | Where |
 |---|---|---|
+| Week 5 (hw) | `mlc hil`: 8 scripted fault cases on the board, 15,996 messages, 1,677 injected flips/drops, 0 lost/corrupt/reordered; health verdicts match; Go-Back-N cost measured (0.1 % flips: 43.3 → 13.5 kB/s) | [results/week5_results.md](results/week5_results.md) |
 | Week 4 (sim) | C API v1.0.0 + health monitor (UP/DEGRADED/DOWN) + management protocol + `mlc status/health/config` CLI; 13 API tests (host + QEMU), CLI tested against the real C device code, SoC sim LINK PASS; driver RX-tail fix (sim wire test 54 → 4 ms). Board: CLI config/health over the real link, 0 bad frames in 20 s of load, DOWN after 2 s, DEGRADED under 0.3 % flips; receive-queue loss found under faults (76 lost) fixed with flow control (0 lost); link still 46.9 kB/s | [results/week4_api.md](results/week4_api.md) |
 | Week 1 | 100 MHz closure (WNS +0.835 ns) at 3.8 % LUTs; FreeRTOS boots; self-test matches simulation to within 12 cycles; 2.6 MB over a real wire at 625 k and 115.2 kbaud with 0 errors | [results/week1_hw.md](results/week1_hw.md) |
 | Week 2 | 85.7 % simulated goodput at W=8 (frame-overhead ceiling), 12.9 % at W=1 | [results/link_sim.md](results/link_sim.md) |
