@@ -227,7 +227,7 @@ py -m mlc_host.cli stats   --port COM4 --reset
 
 | Milestone | Measured | Where |
 |---|---|---|
-| Week 4 (sim) | C API v1.0.0 + health monitor (UP/DEGRADED/DOWN) + management protocol + `mlc status/health/config` CLI; 13 API tests (host + QEMU), CLI tested against the real C device code, SoC sim LINK PASS; driver RX-tail fix (sim wire test 54 → 4 ms). Board: CLI config/health over the real link, 0 bad frames in 20 s of load, DOWN after 2 s, DEGRADED under 0.3 % flips; a receive-queue loss found under faults, fixed with flow control | [results/week4_api.md](results/week4_api.md) |
+| Week 4 (sim) | C API v1.0.0 + health monitor (UP/DEGRADED/DOWN) + management protocol + `mlc status/health/config` CLI; 13 API tests (host + QEMU), CLI tested against the real C device code, SoC sim LINK PASS; driver RX-tail fix (sim wire test 54 → 4 ms). Board: CLI config/health over the real link, 0 bad frames in 20 s of load, DOWN after 2 s, DEGRADED under 0.3 % flips; receive-queue loss found under faults (76 lost) fixed with flow control (0 lost); link still 46.9 kB/s | [results/week4_api.md](results/week4_api.md) |
 | Week 1 | 100 MHz closure (WNS +0.835 ns) at 3.8 % LUTs; FreeRTOS boots; self-test matches simulation to within 12 cycles; 2.6 MB over a real wire at 625 k and 115.2 kbaud with 0 errors | [results/week1_hw.md](results/week1_hw.md) |
 | Week 2 | 85.7 % simulated goodput at W=8 (frame-overhead ceiling), 12.9 % at W=1 | [results/link_sim.md](results/link_sim.md) |
 | Week 3 (hw, custom instr.) | Q15 DSP instructions added to the RISC-V core: FIR 2,686 → 619 cyc/sample (×4.3), FFT256 269k → 67k cyc (×4.0), bit-exact, 100k-vector hw/model check 0 mismatches, timing met (WNS +0.755 ns) | [results/week3_dsp.md](results/week3_dsp.md) |

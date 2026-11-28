@@ -68,6 +68,12 @@ therefore picked up within 1 ms, and a non-blocking read behaves as before.
 | 0.3 % injected bit flips | DEGRADED in every period (12 - 33 % bad frames); back to UP with 0 errors once faults are off |
 | New session per CLI run | 5+ separate runs with no restart of link mode on the board |
 
+| Wire pull (FPGA TX → STM32 D0 removed) | board: DOWN after about 2 s (keepalives sent, none heard); laptop: `no answer from the board`; wire back: UP again, 0 bad frames |
+| Regression: `link --window 8 --msgs 5000` | 46.9 kB/s, 75.0 % of line, 0 errors, 0 retransmits, RTT 10.7 ms (Week 2 fix: 46.7 kB/s), twice |
+
+![CLI config and health](../docs/media/week4_cli_config_health.png)
+![Board DOWN when the wire is pulled](../docs/media/week4_wire_pull_down.png)
+
 ### Bug found on the board: messages lost behind a full receive queue
 
 In the fault run, the board reported `drops 2` and `drops 17`. Its 32-message receive queue had
@@ -88,3 +94,28 @@ The C and Python engines are fuzzed against each other with pause toggled at ran
 - A Python test that reproduces the board scenario: 0.3 % flips, board window 2, host window 8,
   400 messages, every echo checked. Without the fix this test fails (messages lost); with it,
   all 400 messages come back in order.
+
+### After the fix, on the board
+
+The fault run was repeated with the same 0.3 % flips and seed:
+
+| | before | after |
+|---|---|---|
+| `drops` per 1 s period | 2 and 17 | 0 in every period |
+| `msg_dropped` | 76 (lost) | 0 |
+| `rx_busy` (frames held back by flow control) | (not implemented) | 5 |
+
+Health stayed DEGRADED at 12–18 % bad frames. Retransmissions were about 1.4 per new frame
+(1,432 vs 1,057), which is Go-Back-N's cost under heavy errors.
+
+![Fault run before the fix](../docs/media/week4_faults_old_drops.png)
+![Fault run after the fix](../docs/media/week4_faults_fixed.png)
+![Link speed after the API layer](../docs/media/week4_link_speed.png)
+
+### Known limits
+
+- Health is judged only by what each end receives. With only the board → laptop wire pulled,
+  the board still hears the laptop and reports UP, while the laptop gets no answers.
+- A 1 s period in which the link moved only a couple of frames (deep retransmit backoff) is
+  reported UP, because there are too few frames to judge. A minimum frame count before UP is a
+  possible refinement.
