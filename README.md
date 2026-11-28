@@ -31,9 +31,9 @@ Prerequisites (Ubuntu / WSL2): `cmake gcc git qemu-system-misc iverilog cppcheck
 14.2.0-3 on your `PATH`. Vivado for the FPGA build.
 
 ```bash
-git clone <this repo> && cd mini-link-controller
-./scripts/bootstrap.sh                     # first time only: adds pinned submodules
-# later clones: git clone --recurse-submodules ...
+git clone --recurse-submodules <this repo> && cd mini-link-controller
+# (already cloned?)  git submodule update --init --depth 1
+# scripts/bootstrap.sh re-pins the dependencies when you bump a version
 
 # Unit tests on the host (with ASan/UBSan)
 cmake -S fw -B build/host && cmake --build build/host -j && ctest --test-dir build/host
