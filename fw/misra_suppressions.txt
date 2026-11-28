@@ -6,3 +6,8 @@ misra-c2012-2.5:fw/src/link/mlc_stuff.h
 # 10.1: arithmetic right shift of signed values is the fixed-point scaling step (DSP code only).
 misra-c2012-10.1:fw/src/dsp/mlc_fft.c
 misra-c2012-10.1:fw/src/dsp/mlc_q15.h
+misra-c2012-10.1:fw/src/dsp/mlc_xdsp.h
+# 2.7: parameters of the inline-asm intrinsics are used as asm operands, which cppcheck does not see.
+misra-c2012-2.7:fw/src/dsp/mlc_xdsp.h
+# 19.2: the FIR delay line is viewed both as Q15 samples and as packed 32-bit pairs (union).
+misra-c2012-19.2:fw/src/dsp/mlc_dsp_x.h

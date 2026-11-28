@@ -14,8 +14,11 @@ file mkdir $out
 
 # ---- NEORV32 (VHDL-2008, library neorv32) ----
 foreach f [glob $neorv32/*.vhd] {
+    # the example CFU is replaced by the project's Q15 DSP unit (same entity name)
+    if {[file tail $f] eq "neorv32_cpu_alu_cfu.vhd"} { continue }
     read_vhdl -vhdl2008 -library neorv32 $f
 }
+read_vhdl -vhdl2008 -library neorv32 $root/hw/rtl/mlc_cfu_dsp.vhd
 read_vhdl -vhdl2008 $root/hw/rtl/neorv32_mlc.vhd
 
 # ---- SystemVerilog: bridge, link UART (Project 1 v2), top ----

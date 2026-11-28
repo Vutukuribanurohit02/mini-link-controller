@@ -17,8 +17,10 @@ echo "== NEORV32 -> Verilog (ghdl synth, BOOT_MODE=2)"
 rm -rf "$B/ghdl"/*
 for f in "$ROOT"/third_party/neorv32/rtl/core/*.vhd; do
     [ "$(basename "$f")" = "neorv32_imem_image.vhd" ] && continue
+    [ "$(basename "$f")" = "neorv32_cpu_alu_cfu.vhd" ] && continue     # replaced by mlc_cfu_dsp.vhd
     ghdl -i --std=08 --workdir="$B/ghdl" --work=neorv32 "$f"
 done
+ghdl -i --std=08 --workdir="$B/ghdl" --work=neorv32 "$ROOT/hw/rtl/mlc_cfu_dsp.vhd"
 ghdl -i --std=08 --workdir="$B/ghdl" --work=neorv32 "$ROOT/fw/app/boot/neorv32_imem_image.vhd"
 ghdl -i --std=08 --workdir="$B/ghdl" "$ROOT/hw/rtl/neorv32_mlc.vhd"
 ghdl -m --std=08 --workdir="$B/ghdl" -P"$B/ghdl" neorv32_mlc >/dev/null

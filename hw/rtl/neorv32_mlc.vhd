@@ -58,6 +58,7 @@ begin
     RISCV_ISA_Zicntr  => true,
     CPU_FAST_MUL_EN   => true,          -- DSP48 multiplier: matters for Q15 DSP
     CPU_FAST_SHIFT_EN => true,
+    RISCV_ISA_Xcfu    => true,          -- Q15 DSP custom instructions (hw/rtl/mlc_cfu_dsp.vhd)
     IMEM_EN           => true,
     IMEM_SIZE         => IMEM_BYTES,
     DMEM_EN           => true,

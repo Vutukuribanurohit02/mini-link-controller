@@ -25,3 +25,6 @@ if __name__ == "__main__":
     print(emit("mlc_fft_cos", "q15_t", c))
     print(emit("mlc_fft_sin", "q15_t", s))
     print(emit("mlc_fft_bitrev256", "uint8_t", [rev(i) for i in range(N)], 16))
+    w32 = [f"0x{(cc & 0xFFFF) | ((ss & 0xFFFF) << 16):08X}U" for cc, ss in zip(c, s)]
+    print("/* packed twiddles for mlc_fft_x: low half cos, high half sin */")
+    print(emit("mlc_fft_w32", "uint32_t", w32, 8))

@@ -14,6 +14,8 @@ APP_INC += -I $(ROOT)/fw/src/link
 # DSP (Week 3) + on-target benchmark with the NumPy golden vectors
 APP_SRC += $(wildcard $(ROOT)/fw/src/dsp/*.c) dsp_bench.c
 APP_INC += -I $(ROOT)/fw/src/dsp -I $(ROOT)/fw/tests/dsp
+# the SoC has the Q15 DSP custom instructions (hw/rtl/mlc_cfu_dsp.vhd)
+USER_FLAGS += -DMLC_XDSP_HW
 ASM_INC = -I .
 
 # FreeRTOS kernel (static allocation only: no heap_x.c)

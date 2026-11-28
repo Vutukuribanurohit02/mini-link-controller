@@ -73,14 +73,15 @@ jobs:
           -Ifw/include -Ifw/src/link -Ifw/src/dsp fw/src
 
   rtl-sim:
-    name: RTL unit sim (Icarus)
+    name: RTL unit sim (Icarus + GHDL)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
-      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: sudo apt-get update && sudo apt-get install -y iverilog ghdl
       - run: make -C hw sim-bridge
       - run: make -C hw sim-uart
+      - run: make -C hw sim-cfu
 
   soc-sim:
     name: Full-system sim (NEORV32 + UART v2 + FreeRTOS firmware)

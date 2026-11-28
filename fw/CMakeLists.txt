@@ -26,7 +26,7 @@ add_library(mlc_link STATIC src/link/mlc_crc.c src/link/mlc_stuff.c src/link/mlc
 target_include_directories(mlc_link PUBLIC include src/link)
 target_compile_options(mlc_link PRIVATE ${MLC_WARNINGS})
 
-add_library(mlc_dsp STATIC src/dsp/mlc_fir.c src/dsp/mlc_fft.c src/dsp/mlc_fft_tables.c)
+add_library(mlc_dsp STATIC src/dsp/mlc_fir.c src/dsp/mlc_fft.c src/dsp/mlc_fft_tables.c src/dsp/mlc_dsp_x.c)
 target_include_directories(mlc_dsp PUBLIC include src/dsp)
 target_compile_options(mlc_dsp PRIVATE ${MLC_WARNINGS})
 

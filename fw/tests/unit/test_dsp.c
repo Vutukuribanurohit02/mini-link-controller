@@ -8,6 +8,8 @@
 #include "unity.h"
 #include "mlc_fir.h"
 #include "mlc_fft.h"
+#include "mlc_dsp_x.h"
+#include "mlc_xdsp.h"
 #include "../dsp/dsp_vectors.h"
 
 void setUp(void) {}
@@ -257,6 +259,111 @@ void test_fft_args(void)
     TEST_ASSERT_EQUAL_INT(MLC_E_ARG, mlc_fft_ref(re, im, 9U));
 }
 
+/* ---------------------------------------------------------------- custom-instruction model */
+void test_xdsp_model_corners(void)
+{
+    /* cmul: W = 1 - j0 (32767, 0) times b = (16384, -8192) */
+    TEST_ASSERT_EQUAL_HEX32(xdsp_pack(16384, -8192), xdsp_m_cmul(xdsp_pack(16384, -8192), xdsp_pack(32767, 0)));
+    /* W = -j (c 0, s 32767): W*b = (s*bi, -s*br) */
+    TEST_ASSERT_EQUAL_HEX32(xdsp_pack(-8192, -16383), xdsp_m_cmul(xdsp_pack(16384, -8192), xdsp_pack(0, 32767)));  /* -16383.5 rounds up */
+    /* saturation: (-32768)^2 * 2 / 2^15 = 65536 -> 32767 */
+    TEST_ASSERT_EQUAL_HEX32(xdsp_pack(32767, 0), xdsp_m_cmul(xdsp_pack(-32768, -32768), xdsp_pack(-32768, -32768)));
+    /* rounding: 1 * 16384 / 32768 = 0.5 -> 1 (round half up) */
+    TEST_ASSERT_EQUAL_HEX32(xdsp_pack(1, 0), xdsp_m_cmul(xdsp_pack(1, 0), xdsp_pack(16384, 0)));
+    /* hadd/hsub: ties to even, both lanes independent */
+    TEST_ASSERT_EQUAL_HEX32(xdsp_pack(2, -2), xdsp_m_hadd(xdsp_pack(1, -1), xdsp_pack(2, -2)));   /* 1.5->2, -1.5->-2 */
+    TEST_ASSERT_EQUAL_HEX32(xdsp_pack(2, -2), xdsp_m_hadd(xdsp_pack(2, -2), xdsp_pack(3, -3)));   /* 2.5->2, -2.5->-2 */
+    TEST_ASSERT_EQUAL_HEX32(xdsp_pack(32767, -32768), xdsp_m_hadd(xdsp_pack(32767, -32768), xdsp_pack(32767, -32768)));
+    TEST_ASSERT_EQUAL_HEX32(xdsp_pack(32767, -32768), xdsp_m_hsub(xdsp_pack(32767, -32768), xdsp_pack(-32768, 32767)));
+    /* dmac: wraps at 32 bits */
+    TEST_ASSERT_EQUAL_INT32(100 + 6 + 20, xdsp_m_dmac(100, xdsp_pack(2, 4), xdsp_pack(3, 5)));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN, xdsp_m_dmac(0, xdsp_pack(-32768, -32768), xdsp_pack(-32768, -32768)));
+}
+
+/* coefficients with sum|h| <= 65535 for every tap count */
+static void small_coeffs(q15_t *h, uint32_t n, uint32_t seed)
+{
+    uint32_t r = seed;
+    for (uint32_t i = 0U; i < n; i++)
+    {
+        r = (r * 1103515245U) + 12345U;
+        h[i] = (q15_t)((int32_t)((r >> 16) % 2001U) - 1000);   /* |h| <= 1000, 64 taps -> 64000 */
+    }
+}
+
+void test_fir_x_bit_exact_every_tap_count(void)
+{
+    static q15_t h[MLC_FIR_MAX_TAPS];
+    static q15_t x[300];
+    static q15_t o1[300];
+    static q15_t o2[300];
+    for (uint32_t i = 0U; i < 300U; i++) { x[i] = (i % 7U == 0U) ? (q15_t)-32768 : (q15_t)((int32_t)(i * 7919U % 65536U) - 32768); }
+    for (uint32_t n = 1U; n <= MLC_FIR_MAX_TAPS; n++)
+    {
+        static mlc_fir_t a;
+        static mlc_fir_x_t b;
+        small_coeffs(h, n, n);
+        TEST_ASSERT_EQUAL_INT(MLC_OK, mlc_fir_init(&a, h, n));
+        TEST_ASSERT_EQUAL_INT(MLC_OK, mlc_fir_x_init(&b, h, n));
+        mlc_fir_ref(&a, x, o1, 300U);
+        mlc_fir_x(&b, x, o2, 300U);
+        TEST_ASSERT_EQUAL_INT16_ARRAY(o1, o2, 300U);
+    }
+}
+
+void test_fir_x_golden_and_blocks(void)
+{
+    static mlc_fir_x_t f;
+    static mlc_fir_x_t g;
+    static q15_t out[FIR_NSAMP];
+    mlc_fir_t r;
+    TEST_ASSERT_EQUAL_INT(MLC_OK, mlc_fir_init(&r, fir_h, FIR_NTAPS));
+    mlc_fir_ref(&r, fir_x, y_ref, FIR_NSAMP);
+    TEST_ASSERT_EQUAL_INT(MLC_OK, mlc_fir_x_init(&f, fir_h, FIR_NTAPS));
+    mlc_fir_x(&f, fir_x, y_fast, FIR_NSAMP);
+    TEST_ASSERT_EQUAL_INT16_ARRAY(y_ref, y_fast, FIR_NSAMP);
+    TEST_ASSERT_EQUAL_INT(MLC_OK, mlc_fir_x_init(&g, fir_h, FIR_NTAPS));
+    static const size_t blocks[] = { 5U, 1U, 250U, 2U, 254U };
+    size_t pos = 0U;
+    for (size_t i = 0U; i < (sizeof blocks / sizeof blocks[0]); i++)
+    {
+        mlc_fir_x(&g, &fir_x[pos], &out[pos], blocks[i]);
+        pos += blocks[i];
+    }
+    TEST_ASSERT_EQUAL_INT16_ARRAY(y_ref, out, FIR_NSAMP);
+}
+
+void test_fir_x_rejects_without_headroom(void)
+{
+    static mlc_fir_x_t f;
+    static const q15_t big[3] = { 30000, -30000, 6000 };   /* sum |h| = 66000 */
+    TEST_ASSERT_EQUAL_INT(MLC_E_ARG, mlc_fir_x_init(&f, big, 3U));
+    TEST_ASSERT_EQUAL_INT(MLC_OK, mlc_fir_x_init(&f, big, 2U));
+    TEST_ASSERT_EQUAL_INT(MLC_E_NULL, mlc_fir_x_init(NULL, big, 2U));
+    TEST_ASSERT_EQUAL_INT(MLC_E_ARG, mlc_fir_x_init(&f, big, 0U));
+}
+
+void test_fft_x_matches_fast_all_sizes(void)
+{
+    static uint32_t px[FFT_N];
+    for (uint32_t l = 4U; l <= 8U; l++)
+    {
+        const uint32_t n = 1U << l;
+        memcpy(re, fft_re, n * sizeof re[0]);
+        memcpy(im, fft_im, n * sizeof im[0]);
+        for (uint32_t i = 0U; i < n; i++) { px[i] = xdsp_pack(fft_re[i], fft_im[i]); }
+        TEST_ASSERT_EQUAL_INT(MLC_OK, mlc_fft_fast(re, im, l));
+        TEST_ASSERT_EQUAL_INT(MLC_OK, mlc_fft_x(px, l));
+        for (uint32_t i = 0U; i < n; i++)
+        {
+            TEST_ASSERT_EQUAL_INT16(re[i], xdsp_lo(px[i]));
+            TEST_ASSERT_EQUAL_INT16(im[i], xdsp_hi(px[i]));
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(MLC_E_NULL, mlc_fft_x(NULL, 6U));
+    TEST_ASSERT_EQUAL_INT(MLC_E_ARG, mlc_fft_x(px, 9U));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -273,5 +380,10 @@ int main(void)
     RUN_TEST(test_fft_fast_close_to_ref);
     RUN_TEST(test_fft_single_tone_lands_in_its_bin);
     RUN_TEST(test_fft_args);
+    RUN_TEST(test_xdsp_model_corners);
+    RUN_TEST(test_fir_x_bit_exact_every_tap_count);
+    RUN_TEST(test_fir_x_golden_and_blocks);
+    RUN_TEST(test_fir_x_rejects_without_headroom);
+    RUN_TEST(test_fft_x_matches_fast_all_sizes);
     return UNITY_END();
 }
