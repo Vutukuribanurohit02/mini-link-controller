@@ -12,6 +12,9 @@ Configure / manage / monitor the board over the link (board in link mode, key 'L
     mlc config  --port COM4 --window 4 [--rto 200]
     mlc stats   --port COM4 [--reset]
     mlc version --port COM4
+
+Hardware-in-the-loop test (8 scripted fault cases, pass/fail, markdown + JSON report):
+    mlc hil --port COM4 --out ../results/week5_hil.md
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ import sys
 import time
 
 from .bridge import BOTH, Bridge, safe_payload
-from . import linktest, mgmt
+from . import hil, linktest, mgmt
 
 VERSION = "0.4.0"
 
@@ -266,6 +269,33 @@ def cmd_config(args) -> int:
     return 0
 
 
+def cmd_hil(args) -> int:
+    br = _open(args)
+    br.zero()
+    br.read_available()
+    lines = [hil.header()]
+    print(hil.header(), flush=True)
+    try:
+        runner = hil.Runner(br, lambda: mgmt.Endpoint(br.write, br.read_available, rto_ms=args.rto),
+                            seed=args.seed, log=lambda r: (print(r, flush=True), lines.append(r)))
+        cases = [hil.Case(c.name, c.flip_ppm, c.drop_ppm, c.board_window, args.seconds, c.expect_health,
+                          c.reconfig, c.reconnect) for c in hil.DEFAULT_CASES]
+        res = runner.run(cases)
+    finally:
+        br.close()
+    summ = hil.summary(res)
+    print(summ)
+    if args.out:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(f"# HIL run {stamp}\n\nport {args.port}, {args.seconds:g} s per case, seed {args.seed}, "
+                    f"host tool {VERSION}\n\n" + "\n".join(lines) + f"\n\n**{summ}**\n")
+        with open(args.out.rsplit(".", 1)[0] + ".json", "w", encoding="utf-8") as f:
+            f.write(hil.to_json(res))
+        print(f"report written to {args.out} (+ .json)")
+    return 0 if all(r.passed for r in res) else 1
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="mlc", description="Mini Link Controller host tool")
     ap.add_argument("--version", action="version", version=f"mlc {VERSION}")
@@ -323,6 +353,10 @@ def main(argv=None) -> int:
     p.add_argument("--keepalive", type=int, help="ms (0 = off)")
     p.add_argument("--down-after", dest="down_after", type=int, help="ms")
     p.add_argument("--rto-ms", dest="board_rto", type=int, help="board retransmit timeout, ms")
+    p = board("hil", cmd_hil, "hardware-in-the-loop suite: fault cases with pass/fail (board in link mode)")
+    p.add_argument("--seconds", type=float, default=5.0, help="traffic time per case")
+    p.add_argument("--seed", type=int, default=11, help="fault-injection seed (reproducible runs)")
+    p.add_argument("--out", help="write the markdown report here (and a .json next to it)")
     bn = sub.add_parser("bench", help="CPU cost of the Python link endpoint (no hardware)")
     bn.set_defaults(fn=cmd_bench)
     bn.add_argument("--msgs", type=int, default=3000)

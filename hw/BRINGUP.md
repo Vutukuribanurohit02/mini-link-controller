@@ -128,3 +128,31 @@ Same wiring as section 6. The bitstream does not change, only the firmware.
    CLI prints `no reply from the board`.
 5. Regression: `py -m mlc_host.cli link --port COM4 --window 8 --msgs 5000` should still give about
    the Week 2 fix goodput (46.7 kB/s). The API layer adds a mutex and the device app per pass.
+
+## 8. Hardware-in-the-loop suite (Week 5)
+
+One command runs eight scripted cases against the board. Each case streams 64-byte messages for
+5 s while the bridge injects seeded faults, then checks every echo (exactly once, in order,
+byte-for-byte), the board's receive-queue drops and its health verdict:
+
+| case | faults | checks besides delivery |
+|---|---|---|
+| clean | none | health UP |
+| bit flips 0.1 % | 1000 ppm flips | |
+| bit flips 0.3 % | 3000 ppm flips | health DEGRADED |
+| byte drops 0.1 % | 1000 ppm drops | |
+| flips + drops, board window 2 | 2000 + 2000 ppm | stresses flow control |
+| live window change 8-2-8 | 500 ppm flips | board window changed twice under traffic |
+| recovery after faults | none | health back to UP |
+| fresh session mid-test | none | new CTRL RESET session, health UP |
+
+Board in link mode (`L` in Tera Term), then from `C:\dev\mlc\host`:
+```
+py -m mlc_host.cli hil --port COM4 --out ..\results\week5_hil.md
+```
+It takes about a minute. The exit code is 0 only if all cases pass. The report goes to
+`results/week5_hil.md`, with the raw numbers in `results/week5_hil.json`. Use `--seed N` to
+repeat a run with the same faults.
+
+The same runner and checks run in CI against a software twin: the bridge model with fault
+injection, wired to the real C device code. See `host/tests/test_hil.py`.

@@ -223,6 +223,26 @@ py -m mlc_host.cli stats   --port COM4 --reset
 - cppcheck + MISRA addon: clean; one new documented deviation (11.5, callback context) in
   [docs/MISRA.md](docs/MISRA.md).
 
+## Week 5 — hardware-in-the-loop test
+
+`mlc hil` ([`host/mlc_host/hil.py`](host/mlc_host/hil.py)) drives the whole bench in one
+command: laptop → STM32 bridge (seeded fault injector) → FPGA board.
+
+It runs eight cases: clean, bit flips, byte drops, combined faults with a small board window,
+a live window change under traffic, recovery, and a fresh session. Each case checks that:
+- every message comes back exactly once, in order, byte-for-byte
+- the board's receive queue dropped nothing
+- the health verdict matches the fault (UP or DEGRADED)
+
+Each case reports goodput, injected faults, retransmissions on both sides, CRC errors and
+flow-control events. The run writes a markdown report and JSON, and exits non-zero on any
+failure. Steps: [hw/BRINGUP.md](hw/BRINGUP.md) section 8.
+
+**In CI** the identical runner and checks run against a software twin. The twin is the bridge
+model with seeded fault injection and byte counters, wired to the real C device code
+(`mlc_api` + `mlc_mgmt`). Mutation tests plant a lost, corrupted or duplicated message between
+the link and the checker, and each one must turn the run into FAIL.
+
 ## Results
 
 | Milestone | Measured | Where |

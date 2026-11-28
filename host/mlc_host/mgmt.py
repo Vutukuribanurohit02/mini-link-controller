@@ -100,6 +100,7 @@ class Endpoint:
         self.link = Link(self.txbuf.extend, self.rx.append, window=window, fcs=fr.CRC16, rto_ms=rto_ms)
         self.last_tx = self.now()
         self.tag = 0
+        self.timeout_s = 2.0              # per request; raise it on very noisy links
 
     def now(self) -> int:
         return int((self._clock() - self.t0) * 1000) & 0xFFFFFFFF
@@ -136,7 +137,8 @@ class Endpoint:
                 self._idle()
         self.rx.clear()
 
-    def send(self, msg: bytes, timeout_s: float = 2.0) -> None:
+    def send(self, msg: bytes, timeout_s: Optional[float] = None) -> None:
+        timeout_s = self.timeout_s if timeout_s is None else timeout_s
         deadline = self._clock() + timeout_s
         while self.link.window_free() == 0:
             if self._clock() > deadline:
@@ -146,7 +148,8 @@ class Endpoint:
         self.link.send(msg, self.now())
         self._flush()
 
-    def request(self, op: int, args: bytes = b"", timeout_s: float = 2.0, check: bool = True):
+    def request(self, op: int, args: bytes = b"", timeout_s: Optional[float] = None, check: bool = True):
+        timeout_s = self.timeout_s if timeout_s is None else timeout_s
         self.tag = (self.tag + 1) & 0xFF
         tag = self.tag
         self.send(bytes([CHAN_MGMT, op, tag]) + args, timeout_s)
