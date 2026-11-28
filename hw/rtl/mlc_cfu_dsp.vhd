@@ -65,33 +65,45 @@ architecture mlc_dsp_rtl of neorv32_cpu_alu_cfu is
   signal res            : std_ulogic_vector(31 downto 0);
   signal done           : std_ulogic_vector(2 downto 0);
 
-  -- (p + 2^14) >> 15, saturated to Q15; p is a 33-bit sum of two products
+  -- Saturation is written as explicit sign-bit checks (no integer compares), so every tool -
+  -- Vivado, GHDL simulation and the GHDL-to-Verilog netlist used in the SoC simulation - builds
+  -- the same logic.
+
+  -- (p + 2^14) >> 15, saturated to Q15. p is a sum of two Q15 products: |p| <= 2^31, so t fits
+  -- in 33 bits and the shifted value t(32..15) fits in 16 bits exactly when t(32) = t(31) = t(30).
   function rnd_sat(p : signed(32 downto 0)) return signed is
-    variable r : signed(32 downto 0);
+    variable t : signed(32 downto 0);
+    variable y : signed(15 downto 0);
   begin
-    r := shift_right(p + to_signed(16384, 33), 15);
-    if r > 32767 then
-      return to_signed(32767, 16);
-    elsif r < -32768 then
-      return to_signed(-32768, 16);
+    t := p + to_signed(16384, 33);
+    if (t(32) = t(31)) and (t(31) = t(30)) then
+      y := t(30 downto 15);
+    elsif t(32) = '0' then
+      y := "0111111111111111";
+    else
+      y := "1000000000000000";
     end if;
-    return r(15 downto 0);
+    return y;
   end function;
 
-  -- x / 2, round half to even, saturated to Q15; x is a 17-bit lane sum
+  -- x / 2 for a 17-bit lane sum, round half to even, saturated to Q15.
+  -- r = x >> 1 fits 16 bits; +1 on an odd tie can only overflow 32767 -> 32768.
   function half_sat(x : signed(16 downto 0)) return signed is
     variable r : signed(16 downto 0);
+    variable y : signed(15 downto 0);
   begin
-    r := shift_right(x, 1);
+    r := x(16) & x(16 downto 1);                 -- arithmetic shift right by one
     if (x(0) = '1') and (r(0) = '1') then
       r := r + 1;
     end if;
-    if r > 32767 then
-      return to_signed(32767, 16);
-    elsif r < -32768 then
-      return to_signed(-32768, 16);
+    if r(16) = r(15) then
+      y := r(15 downto 0);
+    elsif r(16) = '0' then
+      y := "0111111111111111";
+    else
+      y := "1000000000000000";
     end if;
-    return r(15 downto 0);
+    return y;
   end function;
 
 begin

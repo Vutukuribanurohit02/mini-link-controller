@@ -2,7 +2,8 @@
 #   make sim        - all simulations
 #   make sim-bridge - XBUS -> APB bridge
 #   make sim-uart   - UART/APB v2 against docs/uart_v2_spec.md
-#   make sim-cfu    - Q15 DSP custom instructions (GHDL) against the C model, 24,000 vectors
+#   make sim-cfu    - Q15 DSP custom instructions against the C model, 24,000 vectors,
+#                     on the VHDL (GHDL) and on its synthesised netlist (Icarus)
 #   make sim-soc    - full system: NEORV32 + bridge + UART v2 running fw/app/boot (~3 min)
 #                     (override UART_RTL to point at a work-in-progress copy)
 IVERILOG ?= iverilog
@@ -39,6 +40,11 @@ sim-cfu:
 	$(GHDL) -a --std=08 --workdir=build/cfu -Pbuild/cfu tb/tb_cfu_dsp.vhd
 	$(GHDL) -r --std=08 --workdir=build/cfu -Pbuild/cfu tb_cfu_dsp -gVECTORS=build/cfu/cfu_vectors.txt 2>&1 | tee build/cfu/tb_cfu_dsp.log
 	grep -q "CFU PASS" build/cfu/tb_cfu_dsp.log
+	# same vectors on the GHDL-synthesised netlist (what the SoC simulation runs)
+	$(GHDL) synth --std=08 --workdir=build/cfu -Pbuild/cfu --work=neorv32 --out=verilog neorv32_cpu_alu_cfu > build/cfu/cfu_netlist.v
+	$(IVERILOG) -g2012 -o build/cfu/tb_cfu_netlist.vvp build/cfu/cfu_netlist.v tb/tb_cfu_netlist.sv
+	vvp -n build/cfu/tb_cfu_netlist.vvp | tee build/cfu/tb_cfu_netlist.log
+	grep -q "CFU NETLIST PASS" build/cfu/tb_cfu_netlist.log
 
 sim-soc:
 	./sim/run_soc_sim.sh
