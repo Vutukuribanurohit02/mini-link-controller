@@ -63,6 +63,8 @@ Console keys (single key, no Enter):
 |-----|--------|
 | `w` | wire test: 256 bytes (every byte value) out of JA1, checked back on JA2 |
 | `W` | soak: 1000 rounds = 256,000 bytes |
+| `M` | soak: 4096 rounds = 1 MiB (about 17 s at 625 kbaud, 91 s at 115200) |
+| `b` | toggle the link between 625000 and 115200 baud (div 10 / div 54 = 115,740, +0.5 %) |
 | `s` | pause / resume the `[stats]` lines |
 | any other | print the key list |
 

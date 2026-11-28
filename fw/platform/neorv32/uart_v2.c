@@ -104,6 +104,26 @@ mlc_status_t uart_v2_start(uint32_t bauddiv)
     return st;
 }
 
+mlc_status_t uart_v2_set_baud(uint32_t bauddiv, TickType_t timeout)
+{
+    mlc_status_t st = MLC_E_TIMEOUT;
+    const TickType_t t0 = xTaskGetTickCount();
+
+    do
+    {
+        if ((xStreamBufferIsEmpty(s_tx_sb) != pdFALSE) &&
+            ((UART_V2->STATUS & UART_V2_ST_TX_IDLE) != 0U))
+        {
+            UART_V2->BAUDDIV = bauddiv;      /* baud_gen compares with >=, safe mid-count */
+            st = MLC_OK;
+            break;
+        }
+        vTaskDelay(1U);
+    } while ((xTaskGetTickCount() - t0) < timeout);
+
+    return st;
+}
+
 size_t uart_v2_write(const uint8_t *data, size_t len, TickType_t timeout)
 {
     size_t n = 0U;

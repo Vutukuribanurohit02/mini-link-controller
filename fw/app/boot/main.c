@@ -45,6 +45,8 @@ static StaticTask_t s_con_tcb;
 /* Console -> link task: number of wire-test rounds requested (0 = none) */
 static volatile uint32_t s_wire_rounds = 0U;
 static volatile uint32_t s_stats_on    = 1U;
+static volatile uint32_t s_baud_req    = 0U;   /* console -> link task: new link baud (0 = none) */
+static uint32_t          s_link_baud   = LINK_BAUD;
 static StackType_t  s_stats_stack[STATS_STACK];
 static StackType_t  s_beat_stack[BEAT_STACK];
 static StaticTask_t s_echo_tcb, s_stats_tcb, s_beat_tcb;
@@ -79,7 +81,7 @@ static void wire_test(uint32_t rounds)
 
     while (uart_v2_read(rx, sizeof rx, 0U) > 0U) { }          /* drop stale bytes */
     uart_v2_get_stats(&s0);
-    const uint32_t t0 = neorv32_cpu_csr_read(CSR_MCYCLE);
+    const TickType_t t0 = xTaskGetTickCount();          /* ms ticks: mcycle wraps after 43 s */
 
     for (uint32_t r = 0U; r < rounds; r++)
     {
@@ -104,9 +106,8 @@ static void wire_test(uint32_t rounds)
         if (n == 0U) { break; }                              /* nothing came back: stop early */
     }
 
-    const uint32_t dt = neorv32_cpu_csr_read(CSR_MCYCLE) - t0;
+    const uint32_t ms = (uint32_t)((xTaskGetTickCount() - t0) * portTICK_PERIOD_MS);
     uart_v2_get_stats(&s1);
-    const uint32_t ms = dt / (configCPU_CLOCK_HZ / 1000U);
 
     if (got == 0U)
     {
@@ -114,10 +115,10 @@ static void wire_test(uint32_t rounds)
     }
     else
     {
-        neorv32_uart0_printf("wire test: %s - sent %u, received %u, byte errors %u, ferr %u, ovr %u, %u ms\n",
+        neorv32_uart0_printf("wire test: %s - sent %u, received %u, byte errors %u, ferr %u, ovr %u, %u ms @ %u baud\n",
                              ((got == sent) && (bad == 0U)) ? "PASS" : "FAIL",
                              sent, got, bad,
-                             s1.frame_err - s0.frame_err, s1.rx_overrun - s0.rx_overrun, ms);
+                             s1.frame_err - s0.frame_err, s1.rx_overrun - s0.rx_overrun, ms, s_link_baud);
     }
 }
 
@@ -135,6 +136,16 @@ static void link_echo_task(void *arg)
             s_wire_rounds = 0U;
             s_stats_on = saved;
         }
+        if (s_baud_req != 0U)
+        {
+            const uint32_t baud = s_baud_req;
+            const uint32_t div  = UART_V2_DIV(configCPU_CLOCK_HZ, baud);
+            const mlc_status_t st = uart_v2_set_baud(div, pdMS_TO_TICKS(500));
+            if (st == MLC_OK) { s_link_baud = baud; }
+            neorv32_uart0_printf("link baud: %s (div %u = %u baud)\n", status_str(st), div,
+                                 (uint32_t)(configCPU_CLOCK_HZ / (16U * div)));
+            s_baud_req = 0U;
+        }
         const size_t n = uart_v2_read(buf, sizeof buf, pdMS_TO_TICKS(POLL_MS));
         if (n > 0U)
         {
@@ -143,7 +154,8 @@ static void link_echo_task(void *arg)
     }
 }
 
-/* Console commands (single key, no Enter): w = wire test, W = 1000-round soak, s = stats on/off */
+/* Console commands (single key, no Enter): w = wire test, W = 256 KB soak, M = 1 MiB soak,
+ * b = toggle link baud 625000 / 115200, s = stats on/off */
 static void console_task(void *arg)
 {
     (void)arg;
@@ -157,8 +169,10 @@ static void console_task(void *arg)
             const char c = (char)(NEORV32_UART0->DATA & 0xFFU);
             if (c == 'w')      { neorv32_uart0_printf("wire test: 1 x %u bytes...\n", WIRE_LEN);    s_wire_rounds = 1U; }
             else if (c == 'W') { neorv32_uart0_printf("wire test: 1000 x %u bytes...\n", WIRE_LEN); s_wire_rounds = 1000U; }
+            else if (c == 'M') { neorv32_uart0_printf("wire test: 4096 x %u bytes (1 MiB)...\n", WIRE_LEN); s_wire_rounds = 4096U; }
+            else if (c == 'b') { s_baud_req = (s_link_baud == LINK_BAUD) ? 115200U : LINK_BAUD; }
             else if (c == 's') { s_stats_on ^= 1U; }
-            else               { neorv32_uart0_printf("keys: w = wire test, W = 1000-round soak, s = stats on/off\n"); }
+            else               { neorv32_uart0_printf("keys: w = wire test, W = 256 KB soak, M = 1 MiB soak, b = link baud 625000/115200, s = stats on/off\n"); }
         }
     }
 }

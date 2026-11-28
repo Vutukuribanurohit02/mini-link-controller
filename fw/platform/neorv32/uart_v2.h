@@ -40,6 +40,12 @@ mlc_status_t uart_v2_selftest(uint32_t bauddiv, uint32_t cycles_per_byte_timeout
 /** Create stream buffers, program the baud divisor, enable RX/error interrupts and MEI. */
 mlc_status_t uart_v2_start(uint32_t bauddiv);
 
+/**
+ * Change the link baud divisor at runtime. Waits (up to @p timeout) until everything queued has
+ * left the wire, then reprograms BAUDDIV. Returns MLC_E_TIMEOUT if TX did not drain.
+ */
+mlc_status_t uart_v2_set_baud(uint32_t bauddiv, TickType_t timeout);
+
 /** Queue up to @p len bytes for transmission; blocks up to @p timeout. Returns bytes queued. */
 size_t uart_v2_write(const uint8_t *data, size_t len, TickType_t timeout);
 
