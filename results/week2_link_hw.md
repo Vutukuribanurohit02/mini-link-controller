@@ -37,7 +37,7 @@ by the STM32 on every byte in both directions (seeded). Command:
 
 Plus a 2,000-message run at window 8, clean: 32.3 kB/s, 0 errors, 0 retransmits.
 **26,000 messages (1.66 MB of payload, each echoed back) across all runs: 0 delivered errors**,
-including 4,077 injected byte faults.
+including 3,618 injected byte faults (1,833 flips, 1,785 drops).
 
 ## What the numbers show
 
