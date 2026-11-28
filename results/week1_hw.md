@@ -23,7 +23,19 @@ Timing: WNS +0.835 ns, WHS +0.035 ns, 0 failing endpoints of 5,384. DRC: 0 error
 
 - Firmware image: 11,732 bytes
 - Loopback self-test: 51,266 cycles on hardware vs 51,254 in full-system simulation (12 cycles, 0.02%)
-- Link pins: JA1 (TX) jumpered to JA2 (RX), line idle, error counters stay at 0 (no traffic sent yet; Week 2 drives this loop)
+- Link pins: JA1 (TX) jumpered to JA2 (RX) with a male-to-male wire
+
+## External-wire test (console keys `w` / `W`, JA1 -> wire -> JA2, 625 kbaud)
+
+    wire test: PASS - sent 256, received 256, byte errors 0, ferr 0, ovr 0, 4 ms
+    wire test: PASS - sent 256000, received 256000, byte errors 0, ferr 0, ovr 0, 4268 ms
+    [stats] rx=256256 tx=256256 ovr=0 ferr=0 txovf=0 swdrop=0 irq=208894
+
+- 256,000 bytes (every byte value, 1000 rounds) with 0 byte errors, 0 framing errors, 0 overruns
+- 4,268 ms vs 4,096 ms of pure line time (10 bits/byte at 625 kbaud): 96 % of line rate,
+  the rest is the gap while each 256-byte round is checked before the next is sent
+- Interrupts: 208,894 for 256,256 bytes each way, about 0.8 per byte, because the RX FIFO
+  threshold is 1 — the baseline for the interrupt-batching optimisation in a later milestone
 - LEDs: LED1 on (boot ok), LED0 blinking (FreeRTOS heartbeat task, toggles every 500 ms)
 
 ![Hardware boot console](../docs/media/week1_hw_console.png)
