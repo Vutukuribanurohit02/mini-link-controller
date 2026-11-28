@@ -6,7 +6,7 @@
   link_vectors.py check OUT.hex   -> decode what the FPGA sent back: every frame must pass its
                                      CRC, the FPGA must answer the RESET, ACK every message, echo the
                                      data messages unchanged and in order, and answer VERSION with
-                                     API 1.0.0.
+                                     API 1.1.0.
 Uses the host package (host/mlc_host), so the TB checks against the same codec the laptop uses.
 """
 import sys
@@ -23,7 +23,7 @@ PAYLOADS = [bytes([0x00, 0x7E, 0x7D, 0x00, 0xFF]) + b"MLC link frame 0",
             bytes(range(64)),
             b"\x00" + b"\x7d\x5e\x7e" * 7]
 MGMT_VERSION = bytes([0x01, 0x01, 0x33])          # chan 1, op VERSION, tag 0x33
-VERSION_REPLY = bytes([0x01, 0x81, 0x33, 0x00]) + (0x00010000).to_bytes(4, "little") + (64).to_bytes(4, "little")
+VERSION_REPLY = bytes([0x01, 0x81, 0x33, 0x00]) + (0x00010100).to_bytes(4, "little") + (64).to_bytes(4, "little")
 CTRL_RESET, CTRL_RESET_ACK = 0x01, 0x02
 MSGS = PAYLOADS + [MGMT_VERSION]
 
@@ -48,7 +48,7 @@ def check(path):
         if f.type == fr.DATA:
             echoes.setdefault(f.seq, f.payload)
         elif f.type == fr.CTRL:
-            if f.payload == bytes([CTRL_RESET_ACK]):
+            if f.payload[:1] == bytes([CTRL_RESET_ACK]):
                 reset_ack += 1
             elif not f.payload:
                 keepalives += 1

@@ -31,7 +31,7 @@ static void cap_deliver(void *ctx, const uint8_t *p, size_t len)
     if (c->delivered_n + len <= sizeof c->delivered) { (void)memcpy(&c->delivered[c->delivered_n], p, len); c->delivered_n += len; }
 }
 
-static const mlc_link_cfg_t k_cfg = { 4U, MLC_FCS_CRC16, 10U };
+static const mlc_link_cfg_t k_cfg = { 4U, MLC_FCS_CRC16, 10U, MLC_ARQ_GBN };
 
 static void test_init_validates_config(void)
 {
@@ -40,7 +40,7 @@ static void test_init_validates_config(void)
     mlc_link_cfg_t bad = k_cfg;
     TEST_ASSERT_EQUAL(MLC_E_NULL, mlc_link_init(NULL, &k_cfg, cap_tx, cap_deliver, &c));
     bad.window = 0U;  TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_link_init(&l, &bad, cap_tx, cap_deliver, &c));
-    bad.window = 9U;  TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_link_init(&l, &bad, cap_tx, cap_deliver, &c));
+    bad.window = 17U; TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_link_init(&l, &bad, cap_tx, cap_deliver, &c));
     bad = k_cfg; bad.rto_ms = 0U; TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_link_init(&l, &bad, cap_tx, cap_deliver, &c));
     TEST_ASSERT_EQUAL(MLC_OK, mlc_link_init(&l, &k_cfg, cap_tx, cap_deliver, &c));
 }
@@ -289,6 +289,81 @@ static void test_sim_harsh_channel_many_seeds(void)
     }
 }
 
+/* ---------------- selective repeat ---------------- */
+static void test_sr_every_window_and_harsh_channel(void)
+{
+    for (uint8_t w = 1U; w <= MLC_LINK_MAX_WINDOW; w++)
+    {
+        link_sim_cfg_t c = link_sim_default();
+        c.arq = MLC_ARQ_SR; c.window = w; c.fcs = (mlc_fcs_t)(w & 1U);
+        c.flip_ppm = 500U; c.drop_ppm = 20000U;
+        c.msgs_ab = 150U; c.msgs_ba = 50U; c.seed = 0x5E1EC7U + w;
+        link_sim_run(&c, &g_r);
+        expect_clean_completion(&c, &g_r);
+    }
+    for (uint32_t seed = 1U; seed <= 8U; seed++)
+    {
+        link_sim_cfg_t c = link_sim_default();
+        c.arq = MLC_ARQ_SR;
+        c.flip_ppm = 5000U; c.drop_ppm = 100000U; c.latency_ms = 3U;
+        c.msgs_ab = 150U; c.msgs_ba = 150U; c.seed = seed * 104729U;
+        link_sim_run(&c, &g_r);
+        expect_clean_completion(&c, &g_r);
+    }
+}
+
+static void test_sr_resends_fewer_frames_than_gbn(void)
+{
+    uint32_t retx[2];
+    for (uint8_t arq = 0U; arq < 2U; arq++)
+    {
+        link_sim_cfg_t c = link_sim_default();
+        c.arq = arq; c.flip_ppm = 1000U; c.msgs_ab = 1000U; c.payload_len = 64U; c.seed = 42U;
+        link_sim_run(&c, &g_r);
+        expect_clean_completion(&c, &g_r);
+        retx[arq] = g_r.a.tx_retx;
+    }
+    TEST_ASSERT_LESS_THAN(retx[0] / 2U, retx[1]);
+}
+
+static void test_sr_nack_resends_only_the_named_frame(void)
+{
+    mlc_link_t     a, b;
+    cap_t          ca, cb;
+    mlc_link_cfg_t cfg = k_cfg;
+    uint8_t        frames[4][128];
+    size_t         flen[4];
+    cfg.arq = MLC_ARQ_SR;
+    (void)memset(&ca, 0, sizeof ca); (void)memset(&cb, 0, sizeof cb);
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_link_init(&a, &cfg, cap_tx, cap_deliver, &ca));
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_link_init(&b, &cfg, cap_tx, cap_deliver, &cb));
+    for (uint8_t i = 0U; i < 4U; i++)                     /* capture each DATA frame separately */
+    {
+        const uint8_t p[1] = { (uint8_t)(0x40U + i) };
+        ca.n = 0U;
+        TEST_ASSERT_EQUAL(MLC_OK, mlc_link_send(&a, p, 1U, 0U));
+        (void)memcpy(frames[i], ca.wire, ca.n); flen[i] = ca.n;
+    }
+    for (uint8_t i = 0U; i < 4U; i++)                     /* frame 1 is lost: B gets 0, 2, 3 */
+    {
+        if (i != 1U) { mlc_link_rx_bytes(&b, frames[i], flen[i], 1U); }
+    }
+    TEST_ASSERT_EQUAL(1U, cb.delivered_n);               /* 0 delivered, 2 and 3 held */
+    TEST_ASSERT_EQUAL(1U, b.stats.tx_nack);              /* one NACK for the gap */
+    ca.n = 0U; ca.frames = 0U;
+    mlc_link_rx_bytes(&a, cb.wire, cb.n, 2U);            /* A gets B's ACKs/SACKs + NACK(1) */
+    TEST_ASSERT_EQUAL(1U, a.stats.tx_retx);              /* only frame 1 resent */
+    cb.n = 0U;
+    mlc_link_rx_bytes(&b, ca.wire, ca.n, 3U);
+    TEST_ASSERT_EQUAL(4U, cb.delivered_n);               /* 1, then held 2 and 3, in order */
+    TEST_ASSERT_EQUAL_UINT8(0x40U, cb.delivered[0]);
+    TEST_ASSERT_EQUAL_UINT8(0x41U, cb.delivered[1]);
+    TEST_ASSERT_EQUAL_UINT8(0x42U, cb.delivered[2]);
+    TEST_ASSERT_EQUAL_UINT8(0x43U, cb.delivered[3]);
+    mlc_link_rx_bytes(&a, cb.wire, cb.n, 4U);
+    TEST_ASSERT_EQUAL(1, mlc_link_idle(&a));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -306,5 +381,8 @@ int main(void)
     RUN_TEST(test_sim_only_acks_lost_gives_duplicates_not_double_delivery);
     RUN_TEST(test_sim_every_window_size_and_fcs);
     RUN_TEST(test_sim_harsh_channel_many_seeds);
+    RUN_TEST(test_sr_every_window_and_harsh_channel);
+    RUN_TEST(test_sr_resends_fewer_frames_than_gbn);
+    RUN_TEST(test_sr_nack_resends_only_the_named_frame);
     return UNITY_END();
 }

@@ -52,7 +52,7 @@ class RunResult:
 class LinkSession:
     """One link session; the FPGA must have been put in link mode ('l') just before."""
 
-    def __init__(self, br: Bridge, rto_ms: int = 150) -> None:
+    def __init__(self, br: Bridge, rto_ms: int = 150, arq: int = 0) -> None:
         self.br = br
         self.t0 = time.monotonic()
         self.rx: list[bytes] = []
@@ -60,7 +60,7 @@ class LinkSession:
         # about one 1 ms USB frame each on the ST-LINK VCP, which capped goodput at ~500 msg/s.
         self.txbuf = bytearray()
         self.batch_writes = True
-        self.link = Link(self._tx, self.rx.append, window=1, fcs=fr.CRC16, rto_ms=rto_ms)
+        self.link = Link(self._tx, self.rx.append, window=1, fcs=fr.CRC16, rto_ms=rto_ms, arq=arq)
         self.next_msg = 0                # message index continues across runs (seq continues too)
         self.connected = False
 

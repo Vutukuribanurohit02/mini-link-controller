@@ -111,7 +111,7 @@ static mlc_health_state_t state(mlc_handle_t *h)
 static void test_version_and_strings(void)
 {
     TEST_ASSERT_EQUAL_HEX32(MLC_API_VERSION, mlc_version());
-    TEST_ASSERT_EQUAL_HEX32(0x00010000U, MLC_API_VERSION);
+    TEST_ASSERT_EQUAL_HEX32(0x00010100U, MLC_API_VERSION);
     TEST_ASSERT_EQUAL_STRING("OK", mlc_status_str(MLC_OK));
     TEST_ASSERT_EQUAL_STRING("E_VERSION", mlc_status_str(MLC_E_VERSION));
     TEST_ASSERT_EQUAL_STRING("E_UNKNOWN", mlc_status_str((mlc_status_t)-99));
@@ -129,12 +129,14 @@ static void test_config_check(void)
     c.api_version = 0x00020000U; TEST_ASSERT_EQUAL(MLC_E_VERSION, mlc_config_check(&c));
     c.api_version = 0x00010700U; TEST_ASSERT_EQUAL(MLC_OK, mlc_config_check(&c));   /* minor differs: fine */
     c = defaults(); c.window = 0U;  TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_config_check(&c));
-    c = defaults(); c.window = 9U;  TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_config_check(&c));
+    c = defaults(); c.window = 17U; TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_config_check(&c));
     c = defaults(); c.rto_ms = 5U;  TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_config_check(&c));
     c = defaults(); c.fcs = (mlc_fcs_t)7; TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_config_check(&c));
     c = defaults(); c.keepalive_ms = c.down_after_ms; TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_config_check(&c));
     c = defaults(); c.keepalive_ms = 0U; TEST_ASSERT_EQUAL(MLC_OK, mlc_config_check(&c));
     c = defaults(); c.degraded_retx_ppm = 1000001U; TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_config_check(&c));
+    c = defaults(); c.arq = MLC_ARQ_SR; TEST_ASSERT_EQUAL(MLC_OK, mlc_config_check(&c));
+    TEST_ASSERT_EQUAL(MLC_ARQ_GBN, defaults().arq);
 }
 
 static void test_open_close_and_state_errors(void)
@@ -338,6 +340,35 @@ static void test_full_queue_pauses_link_without_loss(void)
     TEST_ASSERT_EQUAL(0U, s.link.rx_frames);
 }
 
+static void test_selective_repeat_session_chosen_by_peer(void)
+{
+    mlc_config_t c = defaults();
+    mlc_config_t got;
+    uint8_t      m[MLC_MAX_MESSAGE];
+    size_t       n;
+    uint32_t     got_n = 0U;
+    open_pair(&c);                                         /* both start as Go-Back-N */
+    g_a.link.cfg.arq = MLC_ARQ_SR;                         /* host side chooses SR ... */
+    mlc_link_send_reset(&g_a.link);                        /* ... and starts a session */
+    run(5U, NULL);
+    TEST_ASSERT_EQUAL(1, mlc_link_reset_acked(&g_a.link));
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_get_config(&g_b, &got));
+    TEST_ASSERT_EQUAL(MLC_ARQ_SR, got.arq);                /* device adopted it */
+    g_flip_every = 499U;
+    for (uint32_t t = 0U; (t < 20000U) && (got_n < 300U); t++)
+    {
+        uint8_t p[40];
+        (void)memset(p, (int)(got_n & 0xFFU), sizeof p);
+        p[0] = (uint8_t)(t & 0xFFU);
+        while (mlc_send(&g_a, p, sizeof p) == MLC_OK) { }  /* keep the window full */
+        run(1U, NULL);
+        while (mlc_recv(&g_b, m, sizeof m, &n) == MLC_OK) { got_n++; }
+    }
+    TEST_ASSERT_GREATER_OR_EQUAL(300U, got_n);
+    TEST_ASSERT_GREATER_THAN(0U, g_b.link.stats.rx_out_of_order);   /* held ahead of a gap */
+    TEST_ASSERT_GREATER_THAN(0U, g_b.link.stats.rx_crc_err);
+}
+
 /* ---------------- reconfiguration ---------------- */
 static void test_set_config_window_and_fcs_rule(void)
 {
@@ -359,6 +390,10 @@ static void test_set_config_window_and_fcs_rule(void)
     TEST_ASSERT_EQUAL(1U, mlc_send_space(&g_a));
     c.fcs = MLC_FCS_CRC32;
     TEST_ASSERT_EQUAL(MLC_E_STATE, mlc_set_config(&g_a, &c));
+    c.fcs = MLC_FCS_CRC16; c.arq = MLC_ARQ_SR;            /* ARQ only changes with a new session */
+    TEST_ASSERT_EQUAL(MLC_E_STATE, mlc_set_config(&g_a, &c));
+    c.arq = 2U;
+    TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_set_config(&g_a, &c));
     c = defaults(); c.window = 0U;
     TEST_ASSERT_EQUAL(MLC_E_ARG, mlc_set_config(&g_a, &c));
     TEST_ASSERT_EQUAL(MLC_OK, mlc_get_config(&g_a, &got));
@@ -431,7 +466,7 @@ static void test_mgmt_requests(void)
     TEST_ASSERT_EQUAL_INT8(MLC_OK, (int8_t)r[3]);
     TEST_ASSERT_EQUAL_UINT8(4U, r[4]);
     TEST_ASSERT_EQUAL(4U, g_b.cfg.window);
-    sc[3] = 9U;                                           /* refused, old value reported */
+    sc[3] = 17U;                                          /* refused, old value reported */
     n = mgmt(sc, sizeof sc, r);
     TEST_ASSERT_EQUAL_INT8(MLC_E_ARG, (int8_t)r[3]);
     TEST_ASSERT_EQUAL(4U + MLC_MGMT_CONFIG_LEN, n);
@@ -510,6 +545,7 @@ int main(void)
     RUN_TEST(test_bit_errors_degrade_then_clear);
     RUN_TEST(test_full_queue_pauses_link_without_loss);
     RUN_TEST(test_set_config_window_and_fcs_rule);
+    RUN_TEST(test_selective_repeat_session_chosen_by_peer);
     RUN_TEST(test_mgmt_requests);
     RUN_TEST(test_device_app_echo_and_mgmt_over_the_link);
     return UNITY_END();

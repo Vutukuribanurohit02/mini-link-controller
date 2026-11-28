@@ -32,7 +32,7 @@ def clib():
                     *srcs, "-o", str(out)], check=True)
     lib = ctypes.CDLL(str(out))
     lib.shim_new.restype = ctypes.c_void_p
-    lib.shim_new.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    lib.shim_new.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_int]
     for name in ("shim_send",):
         getattr(lib, name).argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint]
     lib.shim_rx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint]
@@ -46,6 +46,7 @@ def clib():
     lib.shim_ctrl.argtypes = [ctypes.c_void_p]
     lib.shim_reset.argtypes = [ctypes.c_void_p]
     lib.shim_pause.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.shim_set_qcap.argtypes = [ctypes.c_void_p, ctypes.c_uint]
     lib.shim_reset_acked.argtypes = [ctypes.c_void_p]
     return lib
 
@@ -58,8 +59,8 @@ STAT_NAMES = ["tx_data", "tx_retx", "tx_ack", "tx_nack", "rx_frames", "rx_delive
 class CEnd:
     """C engine wrapped with the same interface as mlc_host.link.Link."""
 
-    def __init__(self, lib, window, fcs, rto):
-        self.lib, self.h = lib, lib.shim_new(window, fcs, rto)
+    def __init__(self, lib, window, fcs, rto, arq=0):
+        self.lib, self.h = lib, lib.shim_new(window, fcs, rto, arq)
         assert self.h
         self.buf = ctypes.create_string_buffer(1 << 16)
 
@@ -103,9 +104,9 @@ class CEnd:
 
 
 class PyEnd:
-    def __init__(self, window, fcs, rto):
+    def __init__(self, window, fcs, rto, arq=0):
         self.out, self.msgs = bytearray(), []
-        self.l = Link(self.out.extend, self.msgs.append, window, fcs, rto)
+        self.l = Link(self.out.extend, self.msgs.append, window, fcs, rto, arq)
 
     def send(self, p, now):
         return self.l.send(p, now)
@@ -123,7 +124,7 @@ class PyEnd:
         self.l.send_reset()
 
     def pause(self, p):
-        self.l.rx_paused = bool(p)
+        self.l.set_rx_paused(p)
 
     def reset_acked(self):
         return self.l.reset_acked
@@ -232,11 +233,15 @@ def _random_wire(rng, fcs):
     if kind < 0.1:
         return bytes(rng.randrange(256) for _ in range(rng.randrange(1, 12)))
     t = rng.choice([fr.DATA, fr.DATA, fr.DATA, fr.ACK, fr.NACK, fr.CTRL, fr.CTRL])
-    seq = rng.randrange(256) if rng.random() < 0.2 else rng.randrange(12)
-    ack = rng.randrange(256) if rng.random() < 0.2 else rng.randrange(12)
+    seq = rng.randrange(256) if rng.random() < 0.2 else rng.randrange(20)
+    ack = rng.randrange(256) if rng.random() < 0.2 else rng.randrange(20)
     p = bytes(rng.randrange(256) for _ in range(rng.randrange(1, 65))) if t == fr.DATA else b""
     if t == fr.CTRL and rng.random() < 0.3:
         p = bytes([rng.choice([1, 2, 3])])          # RESET, RESET_ACK, unknown code
+        if rng.random() < 0.5:
+            p += bytes([rng.choice([0, 1, 2])])     # with an ARQ mode (2 = invalid, ignored)
+    if t in (fr.ACK, fr.NACK) and rng.random() < 0.6:
+        p = bytes(rng.randrange(256) if rng.random() < 0.3 else rng.randrange(20) for _ in range(rng.choice([1, 2, 2, 3])))
     w = bytearray(fr.encode(fr.Frame(t, seq, ack, p), fcs))
     if rng.random() < 0.15:
         w[rng.randrange(1, len(w) - 1)] ^= 1 << rng.randrange(8)
@@ -245,13 +250,14 @@ def _random_wire(rng, fcs):
     return bytes(w)
 
 
-@pytest.mark.parametrize("seed", range(40))
+@pytest.mark.parametrize("seed", range(80))
 def test_differential_against_c(clib, seed):
     """Drive both engines with the same random stimulus; every output byte and delivery must match."""
     rng = random.Random(seed)
     fcs = fr.CRC32 if seed % 2 else fr.CRC16
-    window = 1 + seed % 8
-    py, c = PyEnd(window, fcs, 20), CEnd(clib, window, fcs, 20)
+    window = 1 + seed % 16
+    arq = (seed // 16) % 2                     # seeds 0-15 GBN, 16-31 SR, ...
+    py, c = PyEnd(window, fcs, 20, arq), CEnd(clib, window, fcs, 20, arq)
     now = 0
     for _ in range(400):
         now += rng.randrange(0, 15)
@@ -305,3 +311,112 @@ def test_reset_resynchronises_a_fresh_host(clib):
         assert new.send(bytes([i]), now) == 0
         dev.rx_bytes(new.take_tx(), now); new.rx_bytes(dev.take_tx(), now); now += 1
     assert dev.take_msgs() == [bytes([i]) for i in range(20)]
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_selective_repeat_python_vs_c_lossy(clib, seed):
+    msgs, got_a, got_b = run(PyEnd(8, fr.CRC16, 40, 1), CEnd(clib, 8, fr.CRC16, 40, 1), 300, seed, flip=0.003, drop=0.003)
+    assert got_a == msgs and got_b == msgs
+
+
+def test_selective_repeat_resends_less_than_go_back_n(clib):
+    """Same seeded channel, same traffic: SR must deliver everything with fewer retransmissions."""
+    res = {}
+    for arq in (0, 1):
+        a, b = CEnd(clib, 8, fr.CRC16, 40, arq), CEnd(clib, 8, fr.CRC16, 40, arq)
+        msgs, got_a, got_b = run(a, b, 400, seed=5, flip=0.002)
+        assert got_a == msgs and got_b == msgs
+        res[arq] = a.stats()["tx_retx"] + b.stats()["tx_retx"]
+    assert res[1] * 2 < res[0], res
+
+
+def test_reset_carries_the_arq_mode(clib):
+    host, dev = PyEnd(8, fr.CRC16, 50, arq=1), CEnd(clib, 8, fr.CRC16, 50, arq=0)
+    host.reset()
+    dev.rx_bytes(host.take_tx(), 0)
+    host.rx_bytes(dev.take_tx(), 0)
+    assert host.reset_acked()
+    msgs, got_a, got_b = run(host, dev, 200, seed=3, flip=0.003)
+    assert got_a == msgs and got_b == msgs and dev.stats()["rx_out_of_order"] > 0
+
+
+class PyQueueEnd(PyEnd):
+    """Python end whose receive queue holds `cap` messages, pausing the link like mlc_api."""
+
+    def __init__(self, cap, *a):
+        super().__init__(*a)
+        self.cap, self.count = cap, 0
+
+        def deliver(p):
+            self.msgs.append(p)
+            self.count += 1
+            if self.count >= self.cap:
+                self.l.set_rx_paused(True)
+        self.l.deliver = deliver
+
+    def take_msgs(self):
+        m = super().take_msgs()
+        if m:
+            self.count = 0
+            self.l.set_rx_paused(False)
+        return m
+
+
+@pytest.mark.parametrize("arq", [0, 1])
+@pytest.mark.parametrize("seed", range(4))
+def test_receiver_queue_full_never_loses_or_deadlocks(clib, arq, seed):
+    """A receiver whose queue fills mid-burst (pausing inside the delivery chain, as mlc_api
+    does) on a lossy line: every message arrives, in order, and the transfer completes. Found
+    by the SR HIL twin: frames held while paused had been SACKed and were never resent."""
+    rng = random.Random(seed)
+    c_rx = CEnd(clib, 8, fr.CRC16, 40, arq)
+    clib.shim_set_qcap(c_rx.h, 2)
+    for a, b in ((PyEnd(8, fr.CRC16, 40, arq), c_rx),
+                 (CEnd(clib, 8, fr.CRC16, 40, arq), PyQueueEnd(2, 8, fr.CRC16, 40, arq))):
+        w_ab, w_ba = Wire(rng, 0.003, 0.002), Wire(rng, 0.003, 0.002)
+        msgs = [bytes([i & 0xFF]) * (1 + i % 40) for i in range(300)]
+        got, ia = [], 0
+        for now in range(100000):
+            while ia < len(msgs) and a.send(msgs[ia], now) == Status.OK:
+                ia += 1
+            w_ab.put(a.take_tx(), now)
+            w_ba.put(b.take_tx(), now)
+            b.rx_bytes(w_ab.take(now), now)
+            a.rx_bytes(w_ba.take(now), now)
+            a.poll(now)
+            b.poll(now)
+            if now % 7 == 0:                      # a slow reader
+                got += b.take_msgs()
+            if len(got) == len(msgs):
+                break
+        assert got == msgs, (arq, len(got))
+
+
+@pytest.mark.parametrize("arq", [0, 1])
+@pytest.mark.parametrize("seed", range(4))
+def test_receiver_pauses_never_lose_or_deadlock(clib, arq, seed):
+    """A receiver that keeps pausing (queue full) on a lossy line: every message, in order, and
+    the transfer completes. Found by the SR HIL twin: frames held while paused were SACKed and
+    never resent, and a stale held copy was reported again for a later frame."""
+    rng = random.Random(seed)
+    for a, b in ((PyEnd(8, fr.CRC16, 40, arq), CEnd(clib, 8, fr.CRC16, 40, arq)),
+                 (CEnd(clib, 8, fr.CRC16, 40, arq), PyEnd(8, fr.CRC16, 40, arq))):
+        w_ab, w_ba = Wire(rng, 0.003, 0.002), Wire(rng, 0.003, 0.002)
+        msgs = [bytes([i & 0xFF]) * (1 + i % 40) for i in range(300)]
+        got, ia = [], 0
+        for now in range(400000):
+            while ia < len(msgs) and a.send(msgs[ia], now) == Status.OK:
+                ia += 1
+            if rng.random() < 0.05:
+                b.pause(rng.random() < 0.6)
+            w_ab.put(a.take_tx(), now)
+            w_ba.put(b.take_tx(), now)
+            b.rx_bytes(w_ab.take(now), now)
+            a.rx_bytes(w_ba.take(now), now)
+            a.poll(now)
+            b.poll(now)
+            got += b.take_msgs()
+            if len(got) == len(msgs):
+                break
+        b.pause(False)
+        assert got == msgs, (arq, len(got))

@@ -183,6 +183,7 @@ void link_sim_run(const link_sim_cfg_t *cfg, link_sim_result_t *res)
     lc.window = cfg->window;
     lc.fcs    = cfg->fcs;
     lc.rto_ms = cfg->rto_ms;
+    lc.arq    = cfg->arq;
     (void)mlc_link_init(&s->a, &lc, tx_cb, deliver_cb, &ea);
     (void)mlc_link_init(&s->b, &lc, tx_cb, deliver_cb, &eb);
 

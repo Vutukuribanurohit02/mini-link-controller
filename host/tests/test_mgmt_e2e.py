@@ -97,14 +97,14 @@ def test_connect_version_config_stats_health(devlib):
     ep = b.endpoint()
     ep.connect()
     v = ep.version()
-    assert (v["major"], v["minor"], v["patch"]) == (1, 0, 0) and v["max_message"] == 64
+    assert (v["major"], v["minor"], v["patch"]) == (1, 1, 0) and v["max_message"] == 64
     cfg = ep.get_config()
     assert cfg.window == 8 and cfg.rto_ms == 100 and cfg.keepalive_ms == 500
     cfg.window = 4
     assert ep.set_config(cfg).window == 4
     assert devlib.dev_window(b.h) == 4
     assert ep.get_config().window == 4
-    cfg.window = 9
+    cfg.window = 17
     with pytest.raises(mgmt.MgmtError) as e:
         ep.set_config(cfg)
     assert e.value.status == Status.E_ARG and devlib.dev_window(b.h) == 4

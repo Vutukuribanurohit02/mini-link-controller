@@ -46,7 +46,7 @@
 #include "mlc_link.h"
 
 #define MLC_API_VERSION_MAJOR  (1U)
-#define MLC_API_VERSION_MINOR  (0U)
+#define MLC_API_VERSION_MINOR  (1U)   /* 1.1: arq field (selective repeat) */
 #define MLC_API_VERSION_PATCH  (0U)
 #define MLC_API_VERSION        (((uint32_t)MLC_API_VERSION_MAJOR << 16) | ((uint32_t)MLC_API_VERSION_MINOR << 8) | (uint32_t)MLC_API_VERSION_PATCH)
 
@@ -72,6 +72,9 @@ typedef struct
     uint32_t  health_period_ms;     /**< evaluation period for the DEGRADED thresholds */
     uint32_t  degraded_frame_err_ppm;  /**< bad frames / all frames received in a period */
     uint32_t  degraded_retx_ppm;       /**< retransmitted / new DATA frames in a period */
+    uint8_t   arq;                  /**< MLC_ARQ_GBN or MLC_ARQ_SR (since 1.1). A peer that starts a
+                                         session (CTRL RESET) sets it for both ends; mlc_get_config
+                                         reports the mode in force */
 } mlc_config_t;
 
 /** Platform hooks. tx and now_ms are required; lock/unlock may be NULL (single-threaded use). */
@@ -154,8 +157,9 @@ mlc_status_t mlc_close(mlc_handle_t *h);
 
 /**
  * Apply a new configuration to an open link. window, rto_ms, keepalive_ms, down_after_ms,
- * health_period_ms and the thresholds change at once; changing fcs would break the link with a
- * peer that still uses the old one and is refused with MLC_E_STATE.
+ * health_period_ms and the thresholds change at once; changing fcs or arq would break the link
+ * with a peer that still uses the old one and is refused with MLC_E_STATE (arq changes with a new
+ * session started by the peer).
  */
 mlc_status_t mlc_set_config(mlc_handle_t *h, const mlc_config_t *cfg);
 mlc_status_t mlc_get_config(const mlc_handle_t *h, mlc_config_t *cfg);

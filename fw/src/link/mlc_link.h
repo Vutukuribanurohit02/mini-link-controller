@@ -1,6 +1,6 @@
 /**
  * @file mlc_link.h
- * @brief Go-Back-N data-link engine (RTOS- and hardware-independent).
+ * @brief Go-Back-N / Selective-Repeat data-link engine (RTOS- and hardware-independent).
  *
  * One mlc_link_t is one end of a full-duplex link. It is driven by three calls:
  *   mlc_link_send()     — application queues a payload (fails with MLC_E_NOSPACE if the window is full)
@@ -17,6 +17,18 @@
  *     per gap; the peer goes back and resends everything from that point.
  *   - Retransmit timeout: resend everything outstanding, double the RTO (capped at 8x), reset it
  *     when an ACK makes progress. RTT samples only from frames sent once (Karn's rule).
+ *
+ * Selective repeat (cfg.arq = MLC_ARQ_SR):
+ *   - The receiver keeps DATA that arrives ahead of the expected one (up to the window) and
+ *     delivers it in order once the gap is filled. Every ACK carries a SACK bitmap
+ *     (MLC_LINK_SACK_BYTES, little-endian bits): bit i = frame (ack + 1 + i) is held. A gap is
+ *     NACKed once with the missing sequence number.
+ *   - The sender resends only that frame on a NACK, and on a timeout only frames not SACKed.
+ *   - The retransmit timeout adapts to the measured RTT (RFC 6298: SRTT + 4 RTTVAR, Karn's rule),
+ *     between MLC_LINK_RTO_MIN_MS and cfg.rto_ms x MLC_LINK_RTO_MAX_MULT; cfg.rto_ms is the
+ *     starting value. Go-Back-N keeps the fixed cfg.rto_ms.
+ *   - Both ends must use the same mode: the side that starts a session puts its mode in the
+ *     CTRL RESET (payload [RESET, arq]) and the peer adopts it.
  * Not thread-safe: call all functions for one link from one task (or protect externally).
  */
 #ifndef MLC_LINK_H
@@ -29,11 +41,16 @@
 #include "mlc_frame.h"
 #include "mlc_stuff.h"
 
-#define MLC_LINK_MAX_WINDOW   (8U)
+#define MLC_LINK_MAX_WINDOW   (16U)
+#define MLC_LINK_SACK_BYTES   ((MLC_LINK_MAX_WINDOW + 6U) / 8U)   /**< bits for frames ack+1 .. ack+W-1 */
+#define MLC_LINK_RTO_MIN_MS   (20U)     /**< adaptive RTO floor (SR mode) */
 
 /* CTRL frame payload byte 0 (an empty CTRL frame is a keepalive) */
 #define MLC_CTRL_RESET        (0x01U)   /**< peer restarted its session: restart ours, answer RESET_ACK */
 #define MLC_CTRL_RESET_ACK    (0x02U)
+
+#define MLC_ARQ_GBN           (0U)      /**< Go-Back-N: resend everything from the gap */
+#define MLC_ARQ_SR            (1U)      /**< Selective repeat: resend only what was lost */
 #define MLC_LINK_RTO_MAX_MULT (8U)
 
 typedef void (*mlc_link_tx_fn)(void *ctx, const uint8_t *wire, size_t len);
@@ -44,6 +61,7 @@ typedef struct
     uint8_t   window;    /**< 1..MLC_LINK_MAX_WINDOW */
     mlc_fcs_t fcs;       /**< MLC_FCS_CRC16 or MLC_FCS_CRC32 */
     uint32_t  rto_ms;    /**< initial retransmit timeout, > 0 */
+    uint8_t   arq;       /**< MLC_ARQ_GBN (0, default) or MLC_ARQ_SR */
 } mlc_link_cfg_t;
 
 typedef struct
@@ -76,6 +94,7 @@ typedef struct
     uint32_t sent_at;
     uint8_t  len;
     uint8_t  retx;           /**< 1 once re-sent: excluded from RTT (Karn) */
+    uint8_t  sacked;         /**< SR: the peer reported it holds this frame */
     uint8_t  data[MLC_FRAME_MAX_PAYLOAD];
 } mlc_link_slot_t;
 
@@ -92,6 +111,9 @@ typedef struct
     uint8_t              timer_on;
     uint32_t             timer_start;
     uint32_t             rto_cur;
+    uint32_t             rto_base;    /**< RTO before backoff: cfg.rto_ms, or the adaptive estimate */
+    uint32_t             srtt8;       /**< smoothed RTT x 8 (0 = no sample yet) */
+    uint32_t             rttvar4;     /**< RTT variation x 4 */
     /* receiver */
     uint8_t              rx_expected;
     uint8_t              nack_sent;
@@ -100,6 +122,10 @@ typedef struct
     mlc_deframer_t       deframer;
     uint8_t              rx_raw[MLC_FRAME_MAX_RAW];
     mlc_link_stats_t     stats;
+    /* SR receiver: frames held ahead of rx_expected, indexed by seq % window */
+    uint8_t              rx_held[MLC_LINK_MAX_WINDOW];
+    uint8_t              rx_held_len[MLC_LINK_MAX_WINDOW];
+    uint8_t              rx_held_data[MLC_LINK_MAX_WINDOW][MLC_FRAME_MAX_PAYLOAD];
 } mlc_link_t;
 
 mlc_status_t mlc_link_init(mlc_link_t *l, const mlc_link_cfg_t *cfg,

@@ -69,7 +69,7 @@ DEFAULT_CASES = [
     Case("bit flips 0.3 %", flip_ppm=3000, expect_health="DEGRADED"),
     Case("byte drops 0.1 %", drop_ppm=1000),
     Case("flips + drops, board window 2", flip_ppm=2000, drop_ppm=2000, board_window=2),
-    Case("live window change 8-2-8", flip_ppm=500, reconfig=True),
+    Case("live window change W-2-W", flip_ppm=500, reconfig=True),
     Case("recovery after faults", expect_health="UP"),
     Case("fresh session mid-test", reconnect=True, expect_health="UP"),
 ]
@@ -110,7 +110,7 @@ class Runner:
             now = time.monotonic() - t0
             sending = now < case.seconds
             if case.reconfig and stage < 2 and now > case.seconds * (stage + 1) / 3:
-                self._set_board_window(2 if stage == 0 else 8)     # live, under traffic
+                self._set_board_window(2 if stage == 0 else case.board_window)   # live, under traffic
                 stage += 1
             while sending and ep.link.window_free() > 0:
                 ep.link.send(_msg(self.next_id), ep.now())

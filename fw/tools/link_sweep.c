@@ -1,6 +1,6 @@
 /**
  * @file link_sweep.c
- * @brief Host tool: simulated goodput of the Go-Back-N link vs. window size and channel quality.
+ * @brief Host tool: simulated goodput of the link (Go-Back-N and selective repeat) vs. window and channel.
  *
  * Every point: 2000 x 64-byte messages A -> B over a 625 kbaud line model (62 B/ms), 2 ms one-way
  * latency, RTO 25 ms, CRC-32. Goodput = delivered payload bytes / (elapsed ms x 62 B/ms).
@@ -41,12 +41,15 @@ static link_sim_cfg_t base_cfg(void)
 
 int main(void)
 {
-    static const uint8_t windows[] = { 1U, 2U, 4U, 8U };
+    static const uint8_t windows[] = { 1U, 2U, 4U, 8U, 16U };
     link_sim_result_t    r;
 
-    printf("### Goodput (%% of 625 kbaud line rate), 64-byte payloads, 2 ms one-way latency, CRC-32\n\n");
-    printf("| Channel | W=1 | W=2 | W=4 | W=8 | retx/frame (W=8) | errors (all) |\n");
-    printf("|---|---|---|---|---|---|---|\n");
+    for (uint8_t arq = 0U; arq < 2U; arq++)
+    {
+    printf("### %s: goodput (%% of 625 kbaud line rate), 64-byte payloads, 2 ms one-way latency, CRC-32\n\n",
+           (arq == 0U) ? "Go-Back-N" : "Selective repeat");
+    printf("| Channel | W=1 | W=2 | W=4 | W=8 | W=16 | retx/frame (W=16) | errors (all) |\n");
+    printf("|---|---|---|---|---|---|---|---|\n");
     for (size_t ci = 0U; ci < (sizeof k_cases / sizeof k_cases[0]); ci++)
     {
         uint32_t errors = 0U;
@@ -56,18 +59,21 @@ int main(void)
         {
             link_sim_cfg_t c = base_cfg();
             c.window   = windows[wi];
+            c.arq      = arq;
             c.flip_ppm = k_cases[ci].flip_ppm;
             c.drop_ppm = k_cases[ci].drop_ppm;
             link_sim_run(&c, &r);
             const double gp = (100.0 * (double)r.payload_bytes) / ((double)r.elapsed_ms * (double)c.bytes_per_ms);
             printf(" %.1f%s |", gp, (r.completed != 0) ? "" : " (incomplete)");
             errors += r.content_errors + ((r.completed != 0) ? 0U : 1U);
-            if (windows[wi] == 8U)
+            if (windows[wi] == 16U)
             {
                 retx_w8 = (double)r.a.tx_retx / (double)r.a.tx_data;
             }
         }
         printf(" %.3f | %u |\n", retx_w8, errors);
+    }
+    printf("\n");
     }
 
     /* Why CRC-32: count corrupted frames that slip through each FCS on a very noisy channel. */

@@ -53,14 +53,14 @@ def board(devlib, monkeypatch):  # noqa: F811
 def test_status(board, capsys):
     assert cli.main(["status", "--port", "SIM"]) == 0
     out = capsys.readouterr().out
-    assert "API 1.0.0" in out and "window 8" in out and "health UP" in out
+    assert "API 1.1.0" in out and "window 8" in out and "health UP" in out
 
 
 def test_config_window_then_status(board, capsys, devlib):  # noqa: F811
     assert cli.main(["config", "--port", "SIM", "--window", "4"]) == 0
     assert "window 4" in capsys.readouterr().out
     assert devlib.dev_window(board.h) == 4
-    assert cli.main(["config", "--port", "SIM", "--window", "9"]) == 2     # refused, explained
+    assert cli.main(["config", "--port", "SIM", "--window", "17"]) == 2     # refused, explained
     assert "E_ARG" in capsys.readouterr().out
     assert cli.main(["status", "--port", "SIM"]) == 0                     # new session, same board
     assert "window 4" in capsys.readouterr().out
@@ -77,4 +77,4 @@ def test_stats_reset_and_version(board, capsys):
     out = capsys.readouterr().out
     assert "msg_received" in out and "counters reset" in out
     assert cli.main(["version", "--port", "SIM"]) == 0
-    assert "board API 1.0.0" in capsys.readouterr().out
+    assert "board API 1.1.0" in capsys.readouterr().out

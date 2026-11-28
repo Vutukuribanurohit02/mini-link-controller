@@ -31,6 +31,7 @@ static size_t put_config(uint8_t *p, const mlc_config_t *c)
     put32(&p[14], c->health_period_ms);
     put32(&p[18], c->degraded_frame_err_ppm);
     put32(&p[22], c->degraded_retx_ppm);
+    p[26] = c->arq;
     return MLC_MGMT_CONFIG_LEN;
 }
 
@@ -44,6 +45,7 @@ static void get_config(const uint8_t *p, mlc_config_t *c)
     c->health_period_ms       = get32(&p[14]);
     c->degraded_frame_err_ppm = get32(&p[18]);
     c->degraded_retx_ppm      = get32(&p[22]);
+    c->arq                    = p[26];
 }
 
 /* Stats in protocol order (MLC_STAT_* = mlc_link_stats_t field order, then the API counters). */

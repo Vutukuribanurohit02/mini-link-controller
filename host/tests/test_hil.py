@@ -86,12 +86,16 @@ CASES = [hil.Case(c.name, c.flip_ppm, c.drop_ppm, c.board_window, 2.5 if c.expec
          for c in hil.DEFAULT_CASES]
 
 
-def test_hil_suite_on_twin(devlib):  # noqa: F811
+@pytest.mark.parametrize("arq,window", [(0, 8), (1, 16)])
+def test_hil_suite_on_twin(devlib, arq, window):  # noqa: F811
     br = Bridge(TwinPort(devlib))
     lines = []
+    cases = [hil.Case(c.name, c.flip_ppm, c.drop_ppm, window if c.board_window == 8 else c.board_window,
+                      c.seconds, c.expect_health, c.reconfig, c.reconnect) for c in CASES]
     try:
-        runner = hil.Runner(br, lambda: mgmt.Endpoint(br.write, br.read_available, rto_ms=60), log=lines.append)
-        res = runner.run(CASES)
+        runner = hil.Runner(br, lambda: mgmt.Endpoint(br.write, br.read_available, window=window, rto_ms=60, arq=arq),
+                            log=lines.append)
+        res = runner.run(cases)
     finally:
         br.close()
     print("\n".join([hil.header()] + lines + [hil.summary(res)]))

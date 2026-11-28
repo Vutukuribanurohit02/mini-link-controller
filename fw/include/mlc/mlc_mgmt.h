@@ -22,7 +22,7 @@
  *   MLC_OP_RESET_STATS  -                        -
  *
  * Config block: u8 window, u8 fcs, then u32 rto_ms, keepalive_ms, down_after_ms,
- * health_period_ms, degraded_frame_err_ppm, degraded_retx_ppm (26 bytes).
+ * health_period_ms, degraded_frame_err_ppm, degraded_retx_ppm, then u8 arq (27 bytes, API 1.1).
  */
 #ifndef MLC_MGMT_H
 #define MLC_MGMT_H
@@ -45,7 +45,7 @@
 
 #define MLC_MGMT_STATS_COUNT     (25U)  /**< 21 link counters + 4 API counters */
 #define MLC_MGMT_STATS_PER_PAGE  (14U)
-#define MLC_MGMT_CONFIG_LEN      (26U)
+#define MLC_MGMT_CONFIG_LEN      (27U)
 
 /** Device-side service: the reference application run by the firmware (and by the host tests). */
 typedef struct

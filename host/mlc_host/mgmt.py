@@ -54,8 +54,9 @@ class Config:
     health_period_ms: int = 1000
     degraded_frame_err_ppm: int = 10000
     degraded_retx_ppm: int = 50000
+    arq: int = 0                       # 0 Go-Back-N, 1 selective repeat (API 1.1)
 
-    FMT = "<BB6I"
+    FMT = "<BB6IB"
 
     def pack(self) -> bytes:
         return struct.pack(self.FMT, *(getattr(self, f.name) for f in fields(self)))
@@ -89,7 +90,7 @@ class Endpoint:
 
     def __init__(self, write: Callable[[bytes], None], read: Callable[[], bytes],
                  window: int = 8, rto_ms: int = 150, clock: Optional[Callable[[], float]] = None,
-                 idle: Optional[Callable[[], None]] = None) -> None:
+                 idle: Optional[Callable[[], None]] = None, arq: int = 0) -> None:
         self._write, self._read = write, read
         self._clock = clock or time.monotonic
         self._idle = idle or (lambda: time.sleep(0.0005))
@@ -97,7 +98,8 @@ class Endpoint:
         self.txbuf = bytearray()
         self.rx: List[bytes] = []
         self.data: List[bytes] = []
-        self.link = Link(self.txbuf.extend, self.rx.append, window=window, fcs=fr.CRC16, rto_ms=rto_ms)
+        # connect() puts arq in the CTRL RESET, so the device runs the session in the same mode
+        self.link = Link(self.txbuf.extend, self.rx.append, window=window, fcs=fr.CRC16, rto_ms=rto_ms, arq=arq)
         self.last_tx = self.now()
         self.tag = 0
         self.timeout_s = 2.0              # per request; raise it on very noisy links

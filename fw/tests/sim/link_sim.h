@@ -33,6 +33,7 @@ typedef struct
     uint32_t  max_ms;           /**< give up after this much simulated time */
     uint8_t   lossy_ab;         /**< apply faults on the A->B channel */
     uint8_t   lossy_ba;         /**< apply faults on the B->A channel */
+    uint8_t   arq;              /**< MLC_ARQ_GBN or MLC_ARQ_SR */
 } link_sim_cfg_t;
 
 typedef struct

@@ -12,6 +12,7 @@ Configure / manage / monitor the board over the link (board in link mode, key 'L
     mlc config  --port COM4 --window 4 [--rto 200]
     mlc stats   --port COM4 [--reset]
     mlc version --port COM4
+    mlc dashboard --port COM4               # live charts at http://localhost:8765
 
 Hardware-in-the-loop test (8 scripted fault cases, pass/fail, markdown + JSON report):
     mlc hil --port COM4 --out ../results/week5_hil.md
@@ -24,9 +25,10 @@ import sys
 import time
 
 from .bridge import BOTH, Bridge, safe_payload
-from . import hil, linktest, mgmt
+from . import dashboard, hil, linktest, mgmt
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
+ARQ = {"gbn": 0, "sr": 1}
 
 
 def _open(args) -> Bridge:
@@ -123,7 +125,7 @@ def cmd_link(args) -> int:
         br.zero()
         time.sleep(0.05)
         br.read_available()
-        sess = linktest.LinkSession(br, rto_ms=args.rto)
+        sess = linktest.LinkSession(br, rto_ms=args.rto, arq=ARQ[args.arq])
         sess.batch_writes = not args.no_batch
         windows = list(range(1, 9)) if args.sweep else [args.window]
         faults = [tuple(int(x) for x in f.split("/")) for f in args.faults]
@@ -165,7 +167,7 @@ def _mgmt(args):
     br = _open(args)
     br.zero()
     br.read_available()
-    ep = mgmt.Endpoint(br.write, br.read_available, rto_ms=args.rto)
+    ep = mgmt.Endpoint(br.write, br.read_available, window=args.host_window, rto_ms=args.rto, arq=ARQ[args.arq])
     ep.connect()
     return br, ep
 
@@ -177,7 +179,7 @@ def _health_line(h: mgmt.Health) -> str:
 
 
 def _print_config(c: mgmt.Config) -> None:
-    print(f"config  window {c.window}, {'CRC-32' if c.fcs else 'CRC-16'}, rto {c.rto_ms} ms, keepalive "
+    print(f"config  window {c.window}, {'selective repeat' if c.arq else 'Go-Back-N'}, {'CRC-32' if c.fcs else 'CRC-16'}, rto {c.rto_ms} ms, keepalive "
           f"{c.keepalive_ms} ms, down after {c.down_after_ms} ms, degraded above "
           f"{c.degraded_frame_err_ppm / 10000:g} % frame errors or {c.degraded_retx_ppm / 10000:g} % retransmits")
 
@@ -276,10 +278,12 @@ def cmd_hil(args) -> int:
     lines = [hil.header()]
     print(hil.header(), flush=True)
     try:
-        runner = hil.Runner(br, lambda: mgmt.Endpoint(br.write, br.read_available, rto_ms=args.rto),
+        runner = hil.Runner(br, lambda: mgmt.Endpoint(br.write, br.read_available, window=args.host_window,
+                                                     rto_ms=args.rto, arq=ARQ[args.arq]),
                             seed=args.seed, log=lambda r: (print(r, flush=True), lines.append(r)))
-        cases = [hil.Case(c.name, c.flip_ppm, c.drop_ppm, c.board_window, args.seconds, c.expect_health,
-                          c.reconfig, c.reconnect) for c in hil.DEFAULT_CASES]
+        cases = [hil.Case(c.name, c.flip_ppm, c.drop_ppm,
+                          args.board_window if c.board_window == 8 else c.board_window,
+                          args.seconds, c.expect_health, c.reconfig, c.reconnect) for c in hil.DEFAULT_CASES]
         res = runner.run(cases)
     finally:
         br.close()
@@ -288,12 +292,39 @@ def cmd_hil(args) -> int:
     if args.out:
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         with open(args.out, "w", encoding="utf-8") as f:
-            f.write(f"# HIL run {stamp}\n\nport {args.port}, {args.seconds:g} s per case, seed {args.seed}, "
+            f.write(f"# HIL run {stamp}\n\nport {args.port}, {args.arq.upper()}, laptop window {args.host_window}, "
+                    f"board window {args.board_window}, "
+                    f"{args.seconds:g} s per case, seed {args.seed}, "
                     f"host tool {VERSION}\n\n" + "\n".join(lines) + f"\n\n**{summ}**\n")
         with open(args.out.rsplit(".", 1)[0] + ".json", "w", encoding="utf-8") as f:
             f.write(hil.to_json(res))
         print(f"report written to {args.out} (+ .json)")
     return 0 if all(r.passed for r in res) else 1
+
+
+def cmd_dashboard(args) -> int:
+    br = _open(args)
+    br.zero()
+    br.read_available()
+    mon = dashboard.Monitor(br, lambda: mgmt.Endpoint(br.write, br.read_available, window=args.host_window,
+                                                      rto_ms=args.rto, arq=ARQ[args.arq]))
+    mon.start()
+    srv = dashboard.serve(mon, port=args.http_port)
+    url = f"http://localhost:{args.http_port}"
+    print(f"dashboard on {url}  (Ctrl+C to stop)", flush=True)
+    if not args.no_browser:
+        import webbrowser
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        mon.stop()
+        mon.join(timeout=3)
+        srv.server_close()
+        br.close()
+    return 0
 
 
 def main(argv=None) -> int:
@@ -333,12 +364,15 @@ def main(argv=None) -> int:
     lk.add_argument("--faults", nargs="+", default=["0/0"], help="flip_ppm/drop_ppm per byte, e.g. 0/0 1000/0 0/1000")
     lk.add_argument("--seed", type=int, default=7)
     lk.add_argument("--out", help="write the markdown table here")
+    lk.add_argument("--arq", choices=["gbn", "sr"], default="gbn", help="session mode")
     lk.add_argument("--no-batch", action="store_true", help="one serial write per frame (the old behaviour)")
 
     def board(name, fn, helptext):
         p = sub.add_parser(name, help=helptext)
         common(p)
-        p.add_argument("--rto", type=int, default=150, help="laptop retransmit timeout, ms")
+        p.add_argument("--rto", type=int, default=150, help="laptop retransmit timeout, ms (start value in SR mode)")
+        p.add_argument("--arq", choices=["gbn", "sr"], default="sr", help="session mode: Go-Back-N or selective repeat")
+        p.add_argument("--host-window", dest="host_window", type=int, default=8, help="laptop send window, 1..16")
         p.set_defaults(fn=fn)
         return p
 
@@ -356,7 +390,11 @@ def main(argv=None) -> int:
     p = board("hil", cmd_hil, "hardware-in-the-loop suite: fault cases with pass/fail (board in link mode)")
     p.add_argument("--seconds", type=float, default=5.0, help="traffic time per case")
     p.add_argument("--seed", type=int, default=11, help="fault-injection seed (reproducible runs)")
+    p.add_argument("--board-window", type=int, default=8, help="board send window for the standard cases, 1..16")
     p.add_argument("--out", help="write the markdown report here (and a .json next to it)")
+    p = board("dashboard", cmd_dashboard, "live health dashboard in the browser (board in link mode)")
+    p.add_argument("--http-port", type=int, default=8765)
+    p.add_argument("--no-browser", action="store_true")
     bn = sub.add_parser("bench", help="CPU cost of the Python link endpoint (no hardware)")
     bn.set_defaults(fn=cmd_bench)
     bn.add_argument("--msgs", type=int, default=3000)

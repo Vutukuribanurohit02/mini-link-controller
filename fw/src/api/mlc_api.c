@@ -135,6 +135,7 @@ mlc_status_t mlc_config_default(mlc_config_t *cfg)
         cfg->health_period_ms       = 1000U;
         cfg->degraded_frame_err_ppm = 10000U;     /* 1 % */
         cfg->degraded_retx_ppm      = 50000U;     /* 5 % */
+        cfg->arq                    = MLC_ARQ_GBN;
         st = MLC_OK;
     }
     return st;
@@ -156,7 +157,7 @@ mlc_status_t mlc_config_check(const mlc_config_t *cfg)
              (cfg->rto_ms < 10U) || (cfg->rto_ms > 10000U) ||
              (cfg->down_after_ms < 100U) || (cfg->health_period_ms < 100U) ||
              ((cfg->keepalive_ms != 0U) && (cfg->keepalive_ms >= cfg->down_after_ms)) ||
-             (cfg->degraded_frame_err_ppm > PPM) || (cfg->degraded_retx_ppm > PPM))
+             (cfg->degraded_frame_err_ppm > PPM) || (cfg->degraded_retx_ppm > PPM) || (cfg->arq > MLC_ARQ_SR))
     {
         st = MLC_E_ARG;
     }
@@ -185,7 +186,7 @@ mlc_status_t mlc_open(mlc_handle_t *h, const mlc_config_t *cfg, const mlc_port_t
     }
     else
     {
-        const mlc_link_cfg_t lc = { cfg->window, cfg->fcs, cfg->rto_ms };
+        const mlc_link_cfg_t lc = { cfg->window, cfg->fcs, cfg->rto_ms, cfg->arq };
         h->cfg  = *cfg;
         h->port = *port;
         st = mlc_link_init(&h->link, &lc, on_tx, on_deliver, h);
@@ -248,7 +249,7 @@ mlc_status_t mlc_set_config(mlc_handle_t *h, const mlc_config_t *cfg)
     else
     {
         lock(h);
-        if (cfg->fcs != h->cfg.fcs)
+        if ((cfg->fcs != h->cfg.fcs) || (cfg->arq != h->link.cfg.arq))
         {
             st = MLC_E_STATE;
         }
@@ -281,7 +282,8 @@ mlc_status_t mlc_get_config(const mlc_handle_t *h, mlc_config_t *cfg)
     else
     {
         lock(h);
-        *cfg = h->cfg;
+        *cfg     = h->cfg;
+        cfg->arq = h->link.cfg.arq;        /* the peer may have chosen it for this session */
         unlock(h);
     }
     return st;

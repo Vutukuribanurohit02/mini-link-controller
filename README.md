@@ -243,6 +243,40 @@ model with seeded fault injection and byte counters, wired to the real C device 
 (`mlc_api` + `mlc_mgmt`). Mutation tests plant a lost, corrupted or duplicated message between
 the link and the checker, and each one must turn the run into FAIL.
 
+## Week 6 — selective repeat and a live dashboard
+
+**Selective repeat (API 1.1).** The laptop chooses the mode per session; the CTRL RESET carries
+it. In SR mode:
+- the receiver holds frames that arrive after a gap
+- every ACK carries a SACK bitmap
+- a NACK names the missing frame
+- the sender resends only what is missing, including holes revealed by SACKs
+- the retransmit timeout adapts to the measured RTT (RFC 6298)
+- the window can go up to 16
+
+Two bugs were found and fixed on the way, both by the HIL twin.
+- **Frames held while the receive queue was paused.** The receiver had SACKed them, so the
+  sender never resent them, and the link deadlocked.
+- **Inflated RTT samples.** Samples taken from cumulative ACKs after gap repair inflated the RTT
+  estimate to about 1 s. SACKed frames are now sampled at their SACK.
+
+Regression tests cover both. Simulated goodput at 1e-3 byte errors: Go-Back-N peaks at 49 % of
+the line (W=8), and SR reaches 68 % (W=16). With 5 % frame drops added it goes from 34 % to
+63 %. Full tables: [results/link_sim_sr.md](results/link_sim_sr.md).
+
+**Live dashboard** (`mlc dashboard`): a local web page that shows the following, live:
+- health over time
+- goodput
+- bad-frame and retransmit rates
+- RTT
+- flow control
+- injected faults
+
+It has buttons for traffic and bridge fault injection. It is served by the Python standard
+library, with no external scripts. Steps: [hw/BRINGUP.md](hw/BRINGUP.md) section 9.
+
+![Dashboard (software twin)](docs/media/dashboard_twin.png)
+
 ## Results
 
 | Milestone | Measured | Where |

@@ -156,3 +156,23 @@ repeat a run with the same faults.
 
 The same runner and checks run in CI against a software twin: the bridge model with fault
 injection, wired to the real C device code. See `host/tests/test_hil.py`.
+
+## 9. Selective repeat and the live dashboard
+
+Firmware with API 1.1. Upload it and press `L`, as in section 3. Then from `C:\dev\mlc\host`:
+
+1. Run the HIL suite three times, one configuration each (about a minute per run):
+   ```
+   py -m mlc_host.cli hil --port COM4 --arq gbn --out ..\results\hil_gbn_w8.md
+   py -m mlc_host.cli hil --port COM4 --arq sr  --out ..\results\hil_sr_w8.md
+   py -m mlc_host.cli hil --port COM4 --arq sr --host-window 16 --board-window 16 --out ..\results\hil_sr_w16.md
+   ```
+   The laptop picks the mode for each session (CTRL RESET carries it), so the board needs no
+   change between runs.
+2. Live dashboard:
+   ```
+   py -m mlc_host.cli dashboard --port COM4 --arq sr --host-window 16
+   ```
+   It opens http://localhost:8765. Click **Traffic: on**, then the fault buttons (0.3 % bit
+   flips, then no faults), and watch the health bar, goodput and error charts. Stop it with
+   Ctrl+C in PowerShell.
