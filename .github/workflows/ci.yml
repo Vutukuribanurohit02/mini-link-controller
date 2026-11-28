@@ -70,9 +70,34 @@ jobs:
         with: { submodules: recursive }
       - run: sudo apt-get update && sudo apt-get install -y iverilog
       - run: make -C hw sim-bridge
-      # Red until UART v2 lands in fpga-portfolio; remove continue-on-error after that.
       - run: make -C hw sim-uart
-        continue-on-error: true
+
+  soc-sim:
+    name: Full-system sim (NEORV32 + UART v2 + FreeRTOS firmware)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - run: sudo apt-get update && sudo apt-get install -y ghdl iverilog
+      - name: Cache RISC-V GCC
+        id: gcc-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/xpack-riscv-none-elf-gcc-${{ env.XPACK_GCC_VER }}
+          key: xpack-riscv-gcc-${{ env.XPACK_GCC_VER }}
+      - name: Download RISC-V GCC
+        if: steps.gcc-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSL https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v${XPACK_GCC_VER}/xpack-riscv-none-elf-gcc-${XPACK_GCC_VER}-linux-x64.tar.gz | tar xz -C ~
+      - run: echo "$HOME/xpack-riscv-none-elf-gcc-${XPACK_GCC_VER}/bin" >> "$GITHUB_PATH"
+      - name: Boot firmware on NEORV32 with UART v2 (GHDL -> Verilog, Icarus)
+        run: hw/sim/run_soc_sim.sh | tee soc.log
+      - name: Console log -> job summary
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "console|echo:|SOC" soc.log | grep -v stats >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
   host-tool:
     name: Python host tool tests
