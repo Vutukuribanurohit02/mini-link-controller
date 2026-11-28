@@ -61,7 +61,9 @@ both PASS. The driver's counters for the whole session:
 
 Total on the board over the JA1→JA2 wire: **2,609,408 bytes with zero errors** (every round
 compared byte for byte; 0 framing errors, 0 overruns, 0 software drops). The 1 MiB run took
-17,476 ms both times. Line time = bytes × 10 bits / baud. The gap to 100 % is the pause after each
+17,476 ms both times.
+
+![Repeat runs: 256 KB and 1 MiB at 625 kbaud, session total 2,609,408 bytes, 0 errors](../docs/media/week1_soak_repeat.png) Line time = bytes × 10 bits / baud. The gap to 100 % is the pause after each
 256-byte round while it is checked; it is a larger share at 625 kbaud because each round is shorter.
 
 Interrupts: 844,717 for the 1 MiB run at 625 kbaud (0.81 per byte) and 257,000 for 256 KB at
