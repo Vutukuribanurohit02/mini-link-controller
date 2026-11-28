@@ -22,6 +22,7 @@
 #include "mlc_dsp_x.h"
 #include "mlc_xdsp.h"
 #include "dsp_vectors.h"
+#include "mlc_crc.h"
 
 typedef struct { uint32_t cyc; uint32_t ins; } cost_t;
 
@@ -206,6 +207,23 @@ void dsp_bench_run(void)
     }
     neorv32_uart0_printf("fft     xdsp == fast: %s; fft256 SNR vs NumPy: ref %d.%d dB, xdsp %d.%d dB\n",
                          fft_exact ? "bit-exact" : "MISMATCH", snr_r / 10, snr_r % 10, snr_x / 10, snr_x % 10);
+
+    /* ---- CRC-16 over a 72-byte frame: bitwise reference vs lookup table (link layer) ---- */
+    {
+        static uint8_t frm[72];
+        for (uint32_t i = 0U; i < sizeof frm; i++) { frm[i] = (uint8_t)(i * 37U); }
+        cost_t cb = { 0xFFFFFFFFU, 1U };
+        cost_t ct = cb;
+        volatile uint16_t sink = 0U;
+        for (int r = 0; r < BENCH_REPS; r++)
+        {
+            TIMED(cb, sink = mlc_crc16_update_bitwise(0xFFFFU, frm, sizeof frm));
+            TIMED(ct, sink = mlc_crc16_update(0xFFFFU, frm, sizeof frm));
+        }
+        (void)sink;
+        neorv32_uart0_printf("crc16   72-byte frame: bitwise %u cyc, table %u cyc  x%u.%u\n", cb.cyc, ct.cyc,
+                             (cb.cyc * 10U) / ct.cyc / 10U, ((cb.cyc * 10U) / ct.cyc) % 10U);
+    }
 
     const int pass = (bad == 0U) && fir_exact && (fsnr > 800) && fft_exact && (snr_x > 580);
     neorv32_uart0_printf("dsp bench: %s\n", pass ? "PASS" : "FAIL");

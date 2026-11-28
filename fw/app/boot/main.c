@@ -267,10 +267,17 @@ static void console_task(void *arg)
             const char c = (char)(NEORV32_UART0->DATA & 0xFFU);
             if ((c == 'l') || (c == 'L')) { s_link_req = 1U; }
             else if (c == 'x') { s_link_req = 2U; }
-            else if (s_link_mode != 0U) { neorv32_uart0_printf("link mode: keys l = restart, x = exit, s = stats on/off\n"); }
+            else if ((s_link_mode != 0U) && (c != 'r') && (c != 's')) { neorv32_uart0_printf("link mode: keys l = restart, x = exit, r = rx thresh, s = stats on/off\n"); }
             else if (c == 'w') { neorv32_uart0_printf("wire test: 1 x %u bytes...\n", WIRE_LEN);    s_wire_rounds = 1U; }
             else if (c == 'W') { neorv32_uart0_printf("wire test: 1000 x %u bytes...\n", WIRE_LEN); s_wire_rounds = 1000U; }
             else if (c == 'M') { neorv32_uart0_printf("wire test: 4096 x %u bytes (1 MiB)...\n", WIRE_LEN); s_wire_rounds = 4096U; }
+            else if (c == 'r')
+            {
+                const uint32_t t = uart_v2_get_rx_thresh();
+                const uint32_t n = (t == 1U) ? 4U : ((t == 4U) ? 8U : ((t == 8U) ? 12U : 1U));
+                uart_v2_set_rx_thresh(n);
+                neorv32_uart0_printf("rx thresh: %u\n", n);
+            }
             else if (c == 'b') { s_baud_req = (s_link_baud == LINK_BAUD) ? 115200U : LINK_BAUD; }
             else if (c == 's') { s_stats_on ^= 1U; }
             else if (c == 'd')
@@ -280,7 +287,7 @@ static void console_task(void *arg)
                 dsp_bench_run();
                 s_stats_on = saved;
             }
-            else               { neorv32_uart0_printf("key 0x%x not used. keys: w = wire test, W = 256 KB soak, M = 1 MiB soak, b = link baud 625000/115200, l = link mode, d = DSP bench, s = stats on/off\n", (uint32_t)(uint8_t)c); }
+            else               { neorv32_uart0_printf("key 0x%x not used. keys: w = wire test, W = 256 KB soak, M = 1 MiB soak, b = link baud 625000/115200, l = link mode, d = DSP bench, r = rx thresh 1/4/8/12, s = stats on/off\n", (uint32_t)(uint8_t)c); }
         }
     }
 }
@@ -306,10 +313,10 @@ static void stats_task(void *arg)
         if (s_link_mode != 0U)
         {
             const mlc_link_stats_t *k = &s_link.stats;
-            neorv32_uart0_printf("[link] deliv=%u echoed=%u retx=%u crc=%u ooo=%u dup=%u nack=%u/%u to=%u drop=%u | ferr=%u ovr=%u | cpu=%u%% isr=%u%% link=%u%%\n",
+            neorv32_uart0_printf("[link] deliv=%u echoed=%u retx=%u crc=%u ooo=%u dup=%u nack=%u/%u to=%u drop=%u | ferr=%u ovr=%u irq=%u thr=%u | cpu=%u%% isr=%u%% link=%u%%\n",
                                  k->rx_delivered, s_ring_tail, k->tx_retx, k->rx_crc_err, k->rx_out_of_order,
                                  k->rx_dup, k->tx_nack, k->rx_nack, k->timeouts, s_ring_drop,
-                                 s.frame_err, s.rx_overrun, cpu_pct, isr_pct, link_pct);
+                                 s.frame_err, s.rx_overrun, s.irq_count, uart_v2_get_rx_thresh(), cpu_pct, isr_pct, link_pct);
             continue;
         }
         neorv32_uart0_printf("[stats] rx=%u tx=%u ovr=%u ferr=%u txovf=%u swdrop=%u irq=%u | cpu=%u%% isr=%u%%\n",

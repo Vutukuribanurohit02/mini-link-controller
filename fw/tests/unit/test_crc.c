@@ -54,6 +54,34 @@ static void test_crc16_detects_single_bit_flips(void)
     }
 }
 
+/* the lookup tables reproduce the bitwise reference for every byte value, start value and length */
+static void test_crc_tables_match_bitwise(void)
+{
+    static uint8_t buf[300];
+    uint32_t r = 12345U;
+    for (size_t i = 0U; i < sizeof buf; i++)
+    {
+        r = (r * 1103515245U) + 12345U;
+        buf[i] = (uint8_t)(r >> 16);
+    }
+    for (size_t len = 0U; len <= sizeof buf; len += 13U)
+    {
+        for (uint32_t s = 0U; s < 4U; s++)
+        {
+            const uint16_t i16 = (uint16_t)(0xFFFFU - (s * 0x1357U));
+            const uint32_t i32 = 0xFFFFFFFFU - (s * 0x2468ACE1U);
+            TEST_ASSERT_EQUAL_HEX16(mlc_crc16_update_bitwise(i16, buf, len), mlc_crc16_update(i16, buf, len));
+            TEST_ASSERT_EQUAL_HEX32(mlc_crc32_update_bitwise(i32, buf, len), mlc_crc32_update(i32, buf, len));
+        }
+    }
+    for (uint32_t b = 0U; b < 256U; b++)
+    {
+        const uint8_t one = (uint8_t)b;
+        TEST_ASSERT_EQUAL_HEX16(mlc_crc16_update_bitwise(0U, &one, 1U), mlc_crc16_update(0U, &one, 1U));
+        TEST_ASSERT_EQUAL_HEX32(mlc_crc32_update_bitwise(0U, &one, 1U), mlc_crc32_update(0U, &one, 1U));
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -62,5 +90,6 @@ int main(void)
     RUN_TEST(test_crc_empty_input);
     RUN_TEST(test_crc_streaming_matches_one_shot);
     RUN_TEST(test_crc16_detects_single_bit_flips);
+    RUN_TEST(test_crc_tables_match_bitwise);
     return UNITY_END();
 }

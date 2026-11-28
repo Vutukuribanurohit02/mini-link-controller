@@ -13,6 +13,8 @@
 #define RX_SB_BYTES   (1024U)
 #define TX_SB_BYTES   (1024U)
 #define ISR_BATCH     (16U)
+#define RX_THRESH_DEF (8U)        /* RX interrupt once 8 bytes wait; the task drains the rest */
+#define HW_FIFO_DEPTH (16U)
 
 static uint8_t              s_rx_storage[RX_SB_BYTES + 1U];
 static uint8_t              s_tx_storage[TX_SB_BYTES + 1U];
@@ -97,7 +99,7 @@ mlc_status_t uart_v2_start(uint32_t bauddiv)
         {
             /* drop anything received before start */
         }
-        s_ctrl = UART_V2_CTRL_RX_IE | UART_V2_CTRL_ERR_IE | UART_V2_CTRL_RX_THRESH(1U);
+        s_ctrl = UART_V2_CTRL_RX_IE | UART_V2_CTRL_ERR_IE | UART_V2_CTRL_RX_THRESH(RX_THRESH_DEF);
         UART_V2->CTRL = s_ctrl;
         neorv32_cpu_csr_set(CSR_MIE, 1U << CSR_MIE_MEIE);
     }
@@ -142,15 +144,65 @@ size_t uart_v2_write(const uint8_t *data, size_t len, TickType_t timeout)
     return n;
 }
 
+/* Move whatever sits in the hardware RX FIFO into the stream buffer (task context). With an RX
+ * threshold > 1 the last bytes of a burst stay below the threshold and raise no interrupt; the
+ * reader collects them here. Runs with interrupts off, so it cannot interleave with the ISR. */
+static void rx_drain(void)
+{
+    uint8_t batch[HW_FIFO_DEPTH];
+    size_t  nb = 0U;
+
+    taskENTER_CRITICAL();
+    while (nb < HW_FIFO_DEPTH)
+    {
+        const uint32_t rx = UART_V2->RXDATA;
+        if ((rx & UART_V2_RX_EMPTY) != 0U)
+        {
+            break;
+        }
+        batch[nb] = (uint8_t)(rx & 0xFFU);
+        nb++;
+    }
+    if (nb > 0U)
+    {
+        const size_t put = xStreamBufferSend(s_rx_sb, batch, nb, 0U);
+        s_stats.rx_bytes   += (uint32_t)put;
+        s_stats.rx_sw_drop += (uint32_t)(nb - put);
+        s_stats.rx_drained += (uint32_t)nb;
+    }
+    taskEXIT_CRITICAL();
+}
+
 size_t uart_v2_read(uint8_t *data, size_t len, TickType_t timeout)
 {
     size_t n = 0U;
 
     if ((data != NULL) && (s_rx_sb != NULL))
     {
+        rx_drain();
         n = xStreamBufferReceive(s_rx_sb, data, len, timeout);
+        if (n == 0U)
+        {
+            rx_drain();                                       /* bytes below the threshold */
+            n = xStreamBufferReceive(s_rx_sb, data, len, 0U);
+        }
     }
     return n;
+}
+
+void uart_v2_set_rx_thresh(uint32_t n)
+{
+    const uint32_t t = ((n == 0U) || (n > HW_FIFO_DEPTH)) ? 1U : n;
+
+    taskENTER_CRITICAL();
+    s_ctrl = (s_ctrl & ~UART_V2_CTRL_RX_THRESH(0x1FU)) | UART_V2_CTRL_RX_THRESH(t);
+    UART_V2->CTRL = s_ctrl;
+    taskEXIT_CRITICAL();
+}
+
+uint32_t uart_v2_get_rx_thresh(void)
+{
+    return (s_ctrl >> 8) & 0x1FU;
 }
 
 void uart_v2_get_stats(uart_v2_stats_t *out)
@@ -210,16 +262,16 @@ void uart_v2_isr(void)
     /* ---- TX: refill the FIFO when the TX-idle interrupt is enabled ---- */
     if ((s_ctrl & UART_V2_CTRL_TX_IE) != 0U)
     {
-        while ((UART_V2->STATUS & UART_V2_ST_TX_FULL) == 0U)
+        /* one stream-buffer call for all free FIFO slots instead of one call per byte */
+        const uint32_t used = UART_V2_ST_TX_COUNT(UART_V2->STATUS);
+        const size_t   room = (used < HW_FIFO_DEPTH) ? (size_t)(HW_FIFO_DEPTH - used) : 0U;
+        uint8_t        tx[HW_FIFO_DEPTH];
+        const size_t   got = (room > 0U) ? xStreamBufferReceiveFromISR(s_tx_sb, tx, room, &woken) : 0U;
+        for (size_t i = 0U; i < got; i++)
         {
-            uint8_t b;
-            if (xStreamBufferReceiveFromISR(s_tx_sb, &b, 1U, &woken) == 0U)
-            {
-                break;
-            }
-            UART_V2->TXDATA = b;
-            s_stats.tx_bytes++;
+            UART_V2->TXDATA = tx[i];
         }
+        s_stats.tx_bytes += (uint32_t)got;
         if (xStreamBufferIsEmpty(s_tx_sb) != pdFALSE)
         {
             s_ctrl &= ~UART_V2_CTRL_TX_IE;                    /* nothing left: stop TX irq */

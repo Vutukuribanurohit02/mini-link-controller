@@ -20,6 +20,10 @@
 /** Feed @p len bytes into a running CRC-16. Start with MLC_CRC16_INIT. No final XOR needed. */
 uint16_t mlc_crc16_update(uint16_t crc, const uint8_t *data, size_t len);
 
+/** Bitwise reference implementations of the two update functions (same results, ~8x slower). */
+uint16_t mlc_crc16_update_bitwise(uint16_t crc, const uint8_t *data, size_t len);
+uint32_t mlc_crc32_update_bitwise(uint32_t crc, const uint8_t *data, size_t len);
+
 /** One-shot CRC-16 over a buffer. */
 uint16_t mlc_crc16(const uint8_t *data, size_t len);
 

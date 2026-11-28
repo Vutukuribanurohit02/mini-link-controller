@@ -25,6 +25,7 @@ typedef struct
     uint32_t tx_overflow;   /**< TX_OVERFLOW events (driver bug if non-zero). */
     uint32_t rx_sw_drop;    /**< Bytes dropped because the RX stream buffer was full. */
     uint32_t irq_count;     /**< ISR invocations. */
+    uint32_t rx_drained;    /**< Bytes collected by the reader below the RX threshold (no irq). */
 } uart_v2_stats_t;
 
 /** Check the ID register. Safe before the scheduler starts. */
@@ -45,6 +46,14 @@ mlc_status_t uart_v2_start(uint32_t bauddiv);
  * left the wire, then reprograms BAUDDIV. Returns MLC_E_TIMEOUT if TX did not drain.
  */
 mlc_status_t uart_v2_set_baud(uint32_t bauddiv, TickType_t timeout);
+
+/**
+ * RX interrupt threshold: the RX interrupt fires once @p n bytes (1..16) wait in the hardware
+ * FIFO. Bytes left below the threshold are collected by uart_v2_read() (at most one read timeout
+ * later). Default 8; 1 restores one interrupt per byte.
+ */
+void     uart_v2_set_rx_thresh(uint32_t n);
+uint32_t uart_v2_get_rx_thresh(void);
 
 /** Queue up to @p len bytes for transmission; blocks up to @p timeout. Returns bytes queued. */
 size_t uart_v2_write(const uint8_t *data, size_t len, TickType_t timeout);

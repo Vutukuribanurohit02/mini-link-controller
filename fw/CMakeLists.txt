@@ -22,7 +22,7 @@ set(MLC_WARNINGS
     -Wswitch-default -Wswitch-enum -fno-common)
 
 # ---- Project libraries -------------------------------------------------------
-add_library(mlc_link STATIC src/link/mlc_crc.c src/link/mlc_stuff.c src/link/mlc_frame.c src/link/mlc_link.c)
+add_library(mlc_link STATIC src/link/mlc_crc.c src/link/mlc_crc_tables.c src/link/mlc_stuff.c src/link/mlc_frame.c src/link/mlc_link.c)
 target_include_directories(mlc_link PUBLIC include src/link)
 target_compile_options(mlc_link PRIVATE ${MLC_WARNINGS})
 
