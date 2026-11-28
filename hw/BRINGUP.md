@@ -71,6 +71,8 @@ Pass:
 wire test: PASS - sent 256, received 256, byte errors 0, ferr 0, ovr 0, 4 ms
 ```
 `FAIL - nothing came back` means the wire is not making contact (or is on the wrong holes).
+
+![JA1-JA2 loop wire](../docs/media/week1_wire_loop.jpg)
 The full-system simulation runs the same test with a simulated jumper.
 
 ## 5. Things to capture for the README and resume

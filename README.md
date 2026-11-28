@@ -113,7 +113,9 @@ app keeps the console at the same rate. Step-by-step with pass criteria: [hw/BRI
 | Sim vs silicon | loopback self-test 51,266 cycles on the board vs 51,254 in full-system simulation (0.02 %) |
 | External wire test | JA1→JA2 jumper: 256,000 bytes, 0 byte errors, 0 framing errors, 0 overruns at 625 kbaud (96 % of line rate) |
 
-<img src="docs/media/week1_hw_console.png" width="560" alt="Boot console on hardware"> <img src="docs/media/week1_board.jpg" width="360" alt="Nexys A7 running the SoC">
+<img src="docs/media/week1_hw_console.png" width="560" alt="Boot console on hardware"> <img src="docs/media/week1_wire_loop.jpg" width="380" alt="Nexys A7 with the JA1-JA2 loop wire">
+
+<img src="docs/media/week1_wire_test.png" width="700" alt="256,000-byte wire test: PASS, 0 errors">
 
 Details and raw numbers: [results/week1_hw.md](results/week1_hw.md).
 

@@ -36,6 +36,10 @@ Timing: WNS +0.835 ns, WHS +0.035 ns, 0 failing endpoints of 5,384. DRC: 0 error
   the rest is the gap while each 256-byte round is checked before the next is sent
 - Interrupts: 208,894 for 256,256 bytes each way, about 0.8 per byte, because the RX FIFO
   threshold is 1 — the baseline for the interrupt-batching optimisation in a later milestone
+
+![Soak test result on the console](../docs/media/week1_wire_test.png)
+
+![Test setup: male-to-male wire looped from JA1 (TX) to JA2 (RX); LED1 boot-ok, LED0 heartbeat](../docs/media/week1_wire_loop.jpg)
 - LEDs: LED1 on (boot ok), LED0 blinking (FreeRTOS heartbeat task, toggles every 500 ms)
 
 ![Hardware boot console](../docs/media/week1_hw_console.png)
