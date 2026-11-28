@@ -52,6 +52,10 @@ including 3,618 injected byte faults (1,833 flips, 1,785 drops).
   echo (no protocol) also stopped at ~33 kB/s, so the bottleneck is on the laptop side of the
   bridge: the pure-Python endpoint or the ST-LINK USB serial path. Which one is the next thing to
   measure.
+  **Update after profiling ([week2_profile.md](week2_profile.md)): neither.** The Python endpoint
+  uses 16–22 % of a core, the USB path alone runs at 100 % of the line, and the bridge-echo cap
+  above came from a host reader bug (fixed). The bottleneck is the FPGA CPU: 100 % busy during a
+  link run, ~48 % of it in the per-byte UART interrupt.
 - **Go-Back-N's cost under errors is visible.** Retransmissions grow with the window (88 at W=1,
   578 at W=8 for the same flip rate) because one lost frame resends everything behind it. With bit
   flips the best goodput is at W=3 (26.9 %); beyond that the resends eat the gain. This is the
