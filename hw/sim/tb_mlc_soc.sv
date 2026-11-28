@@ -31,6 +31,7 @@ module tb_mlc_soc;
     // ---------------- console decoder ----------------
     string line = "";
     bit    sched_started = 0, selftest_ok = 0, probe_ok = 0, wire_pass = 0, wire_fail = 0, link_on = 0;
+    bit    dsp_pass = 0, dsp_done = 0;
     int    stats_lines = 0, keys_lines = 0, baud_ok = 0;
     initial begin
         logic [7:0] c;
@@ -49,6 +50,8 @@ module tb_mlc_soc;
                 if (line.len() > 5 && line.substr(0, 4) == "keys:") keys_lines++;
                 if (line.len() > 13 && line.substr(0, 12) == "link baud: ok") baud_ok++;
                 if (line.len() > 13 && line.substr(0, 12) == "link mode: ok") link_on = 1;
+                if (line == "dsp bench: PASS") begin dsp_pass = 1; dsp_done = 1; end
+                if (line == "dsp bench: FAIL") dsp_done = 1;
                 if (line.len() > 14 && line.substr(0, 14) == "wire test: FAIL") wire_fail = 1;
                 line = "";
             end else if (c != 8'h0D) begin
@@ -127,6 +130,11 @@ module tb_mlc_soc;
         con_send("b");
         wait (baud_ok >= 2);
         // only 'w' and 'b' were sent: any help line means the console saw keys that were never pressed
+        // DSP benchmark on the simulated SoC (same firmware as the board): must report PASS
+        con_send("d");
+        wait (dsp_done);
+        if (!dsp_pass) begin $display("ERROR: dsp bench did not pass"); errors++; end
+
         // link mode: laptop-side frames from link_vectors.py in, FPGA's ACKs + echoes captured
         loop_en = 1'b0;
         link_fd = $fopen("build/soc_link_out.hex", "w");
@@ -151,5 +159,5 @@ module tb_mlc_soc;
         else             $display("SOC FAIL (%0d errors)", errors);
         $finish;
     end
-    initial begin #120_000_000; $display("SOC FAIL (timeout)"); $finish; end
+    initial begin #200_000_000; $display("SOC FAIL (timeout)"); $finish; end
 endmodule

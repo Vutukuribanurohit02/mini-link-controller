@@ -20,6 +20,7 @@
 #include "uart_v2.h"
 #include "uart_v2_regs.h"
 #include "mlc_link.h"
+#include "dsp_bench.h"
 
 #ifdef MLC_SIM
 #define CONSOLE_BAUD     (1000000U)
@@ -36,7 +37,7 @@
 #define LINK_DIV         UART_V2_DIV(configCPU_CLOCK_HZ, LINK_BAUD)
 
 #define ECHO_STACK  (1024U)
-#define CON_STACK   (512U)
+#define CON_STACK   (1024U)     /* DSP bench runs here: doubles, log10, printf */
 #define WIRE_LEN    (256U)      /* bytes per wire-test round */
 #define STATS_STACK (512U)
 #define BEAT_STACK  (256U)
@@ -272,7 +273,14 @@ static void console_task(void *arg)
             else if (c == 'M') { neorv32_uart0_printf("wire test: 4096 x %u bytes (1 MiB)...\n", WIRE_LEN); s_wire_rounds = 4096U; }
             else if (c == 'b') { s_baud_req = (s_link_baud == LINK_BAUD) ? 115200U : LINK_BAUD; }
             else if (c == 's') { s_stats_on ^= 1U; }
-            else               { neorv32_uart0_printf("key 0x%x not used. keys: w = wire test, W = 256 KB soak, M = 1 MiB soak, b = link baud 625000/115200, l = link mode, s = stats on/off\n", (uint32_t)(uint8_t)c); }
+            else if (c == 'd')
+            {
+                const uint32_t saved = s_stats_on;
+                s_stats_on = 0U;
+                dsp_bench_run();
+                s_stats_on = saved;
+            }
+            else               { neorv32_uart0_printf("key 0x%x not used. keys: w = wire test, W = 256 KB soak, M = 1 MiB soak, b = link baud 625000/115200, l = link mode, d = DSP bench, s = stats on/off\n", (uint32_t)(uint8_t)c); }
         }
     }
 }

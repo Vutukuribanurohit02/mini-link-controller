@@ -33,7 +33,7 @@ iverilog -g2012 -DMLC_GHDL_NETLIST -s tb_mlc_soc -o "$B/soc.vvp" \
 
 echo "== run"
 python3 "$ROOT/hw/sim/link_vectors.py" gen "$B/soc_link_in.hex"
-(cd "$ROOT/hw/sim" && vvp -n "$B/soc.vvp") | tee "$B/soc.log"
+(cd "$ROOT/hw/sim" && stdbuf -oL vvp -n "$B/soc.vvp") | tee "$B/soc.log"
 python3 "$ROOT/hw/sim/link_vectors.py" check "$B/soc_link_out.hex" | tee -a "$B/soc.log"
 grep -q "SOC PASS" "$B/soc.log"
 grep -q "LINK PASS" "$B/soc.log"
