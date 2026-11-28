@@ -1,0 +1,71 @@
+cmake_minimum_required(VERSION 3.20)
+project(mini_link_controller C ASM)
+
+# MLC_TARGET selects where the code runs:
+#   host : native gcc, sanitizers on, fastest edit/test loop
+#   qemu : riscv-none-elf-gcc, same ISA/ABI as the FPGA build, run under qemu-system-riscv32
+set(MLC_TARGET "host" CACHE STRING "host | qemu")
+set_property(CACHE MLC_TARGET PROPERTY STRINGS host qemu)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+set(TP ${CMAKE_CURRENT_SOURCE_DIR}/../third_party)
+
+# Strict warnings apply to project code only (not Unity / FreeRTOS / NEORV32 sources).
+set(MLC_WARNINGS
+    -Wall -Wextra -Wpedantic -Werror
+    -Wconversion -Wsign-conversion -Wshadow -Wcast-qual -Wcast-align
+    -Wstrict-prototypes -Wmissing-prototypes -Wundef -Wdouble-promotion
+    -Wswitch-default -Wswitch-enum -fno-common)
+
+# ---- Project libraries -------------------------------------------------------
+add_library(mlc_link STATIC src/link/mlc_crc.c src/link/mlc_stuff.c)
+target_include_directories(mlc_link PUBLIC include src/link)
+target_compile_options(mlc_link PRIVATE ${MLC_WARNINGS})
+
+# ---- Unity -------------------------------------------------------------------
+add_library(unity STATIC ${TP}/Unity/src/unity.c)
+target_include_directories(unity PUBLIC ${TP}/Unity/src tests)
+target_compile_definitions(unity PUBLIC UNITY_INCLUDE_CONFIG_H)
+
+# ---- Target-specific setup ---------------------------------------------------
+if(MLC_TARGET STREQUAL "host")
+    set(MLC_SAN -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(mlc_link PRIVATE ${MLC_SAN})
+    set(MLC_TEST_LINK ${MLC_SAN})
+elseif(MLC_TARGET STREQUAL "qemu")
+    add_library(qemu_platform STATIC platform/qemu_virt/start.S platform/qemu_virt/qemu_io.c)
+    target_include_directories(qemu_platform PUBLIC platform/qemu_virt)
+    target_compile_options(qemu_platform PRIVATE $<$<COMPILE_LANGUAGE:C>:${MLC_WARNINGS}>)
+    target_compile_definitions(unity PUBLIC MLC_TARGET_QEMU)
+    target_link_libraries(unity PUBLIC qemu_platform)
+    set(MLC_TEST_LINK
+        -T ${CMAKE_CURRENT_SOURCE_DIR}/platform/qemu_virt/link.ld
+        -nostartfiles --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections -Wl,--no-warn-rwx-segments)
+    find_program(QEMU qemu-system-riscv32 REQUIRED)
+else()
+    message(FATAL_ERROR "Unknown MLC_TARGET '${MLC_TARGET}'")
+endif()
+
+# ---- Unit tests --------------------------------------------------------------
+enable_testing()
+function(mlc_add_test name)
+    add_executable(${name} tests/unit/${name}.c)
+    target_compile_options(${name} PRIVATE ${MLC_WARNINGS} -Wno-missing-prototypes)
+    target_link_libraries(${name} PRIVATE mlc_link unity ${MLC_TEST_LINK})
+    if(MLC_TARGET STREQUAL "host")
+        target_compile_options(${name} PRIVATE ${MLC_SAN})
+        add_test(NAME ${name} COMMAND ${name})
+    else()
+        add_test(NAME ${name}
+                 COMMAND ${QEMU} -machine virt -cpu rv32 -m 16M -nographic -bios none
+                         -monitor none -serial stdio -kernel $<TARGET_FILE:${name}>)
+        set_tests_properties(${name} PROPERTIES TIMEOUT 30)
+    endif()
+endfunction()
+
+mlc_add_test(test_crc)
+mlc_add_test(test_stuff)

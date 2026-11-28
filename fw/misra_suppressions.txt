@@ -1,0 +1,5 @@
+# Deviations are justified in docs/MISRA.md. Keep this list short and reviewed.
+# 8.7: public library functions are only called from one TU until the RTOS tasks use them.
+misra-c2012-8.7
+# 2.5: MLC_STUFF_MAX_ENCODED is part of the public sizing contract (used by callers and tests).
+misra-c2012-2.5:fw/src/link/mlc_stuff.h

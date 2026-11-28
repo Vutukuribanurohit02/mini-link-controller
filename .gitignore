@@ -1,0 +1,11 @@
+build/
+hw/build/
+*.pyc
+__pycache__/
+*.egg-info/
+.pytest_cache/
+# Vivado
+*.jou
+*.log
+.Xil/
+hw/vivado/proj/

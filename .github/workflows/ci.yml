@@ -1,0 +1,74 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+env:
+  XPACK_GCC_VER: 14.2.0-3
+
+jobs:
+  firmware-host:
+    name: Unit tests (host, ASan/UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - run: cmake -S fw -B build/host -DCMAKE_BUILD_TYPE=Debug
+      - run: cmake --build build/host -j
+      - run: ctest --test-dir build/host --output-on-failure
+
+  firmware-qemu:
+    name: Unit tests (RV32IMC under QEMU)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: Install QEMU
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-misc
+      - name: Cache RISC-V GCC
+        id: gcc-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/xpack-riscv-none-elf-gcc-${{ env.XPACK_GCC_VER }}
+          key: xpack-riscv-gcc-${{ env.XPACK_GCC_VER }}
+      - name: Download RISC-V GCC
+        if: steps.gcc-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSL https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v${XPACK_GCC_VER}/xpack-riscv-none-elf-gcc-${XPACK_GCC_VER}-linux-x64.tar.gz | tar xz -C ~
+      - run: echo "$HOME/xpack-riscv-none-elf-gcc-${XPACK_GCC_VER}/bin" >> "$GITHUB_PATH"
+      - run: cmake -S fw -B build/qemu -DMLC_TARGET=qemu -DCMAKE_TOOLCHAIN_FILE=$PWD/fw/cmake/riscv32-none-elf.cmake -DCMAKE_BUILD_TYPE=MinSizeRel
+      - run: cmake --build build/qemu -j
+      - run: ctest --test-dir build/qemu --output-on-failure
+      - name: Code size report
+        run: riscv-none-elf-size build/qemu/libmlc_link.a | tee -a "$GITHUB_STEP_SUMMARY"
+
+  static-analysis:
+    name: cppcheck + MISRA addon
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cppcheck
+      # Documented deviations live in docs/MISRA.md. Fails the build on any other finding.
+      - run: >
+          cppcheck --quiet --std=c11 --enable=warning,style,portability --addon=misra
+          --suppressions-list=fw/misra_suppressions.txt --error-exitcode=1
+          -Ifw/include -Ifw/src/link fw/src
+
+  rtl-sim:
+    name: RTL unit sim (Icarus)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: make -C hw sim
+
+  host-tool:
+    name: Python host tool tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e "host[dev]"
+      - run: pytest -q host/tests
