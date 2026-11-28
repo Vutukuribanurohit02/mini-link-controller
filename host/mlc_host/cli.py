@@ -116,6 +116,7 @@ def cmd_link(args) -> int:
         time.sleep(0.05)
         br.read_available()
         sess = linktest.LinkSession(br, rto_ms=args.rto)
+        sess.batch_writes = not args.no_batch
         windows = list(range(1, 9)) if args.sweep else [args.window]
         faults = [tuple(int(x) for x in f.split("/")) for f in args.faults]
         print(linktest.header())
@@ -127,7 +128,8 @@ def cmd_link(args) -> int:
                 r = sess.run(w, args.msgs, args.size)
                 line = linktest.row(r, flip, drop)
                 print(line, flush=True)
-                print(f"    laptop CPU during run: {r.cpu_pct:.0f} % of one core", flush=True)
+                print(f"    laptop CPU during run: {r.cpu_pct:.0f} % of one core; serial writes: {r.writes} "
+                      f"({r.writes / r.msgs:.2f} per message)", flush=True)
                 lines.append(line)
                 failed |= r.errors != 0
         linktest.set_faults(br, 0, 0, 1)
@@ -187,6 +189,7 @@ def main(argv=None) -> int:
     lk.add_argument("--faults", nargs="+", default=["0/0"], help="flip_ppm/drop_ppm per byte, e.g. 0/0 1000/0 0/1000")
     lk.add_argument("--seed", type=int, default=7)
     lk.add_argument("--out", help="write the markdown table here")
+    lk.add_argument("--no-batch", action="store_true", help="one serial write per frame (the old behaviour)")
 
     bn = sub.add_parser("bench", help="CPU cost of the Python link endpoint (no hardware)")
     bn.set_defaults(fn=cmd_bench)

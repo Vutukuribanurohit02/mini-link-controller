@@ -37,6 +37,7 @@ class RunResult:
     flips: int
     drops: int
     cpu_pct: float = 0.0            # process CPU time / wall time (all Python threads)
+    writes: int = 0                 # serial write() calls during the run
 
     @property
     def goodput(self) -> float:
@@ -54,8 +55,27 @@ class LinkSession:
         self.br = br
         self.t0 = time.monotonic()
         self.rx: list[bytes] = []
-        self.link = Link(br.write, self.rx.append, window=1, fcs=fr.CRC16, rto_ms=rto_ms)
+        # Frames are collected and written once per loop pass. One serial write per frame costs
+        # about one 1 ms USB frame each on the ST-LINK VCP, which capped goodput at ~500 msg/s.
+        self.txbuf = bytearray()
+        self.batch_writes = True
+        self.link = Link(self._tx, self.rx.append, window=1, fcs=fr.CRC16, rto_ms=rto_ms)
         self.next_msg = 0                # message index continues across runs (seq continues too)
+
+    def _tx(self, wire: bytes) -> None:
+        if self.batch_writes:
+            self.txbuf += wire
+        else:
+            self.br.write(wire)
+            self.writes += 1
+
+    def _flush(self) -> None:
+        if self.txbuf:
+            self.br.write(bytes(self.txbuf))
+            self.txbuf.clear()
+            self.writes += 1
+
+    writes = 0
 
     def now(self) -> int:
         return int((time.monotonic() - self.t0) * 1000) & 0xFFFFFFFF
@@ -66,6 +86,7 @@ class LinkSession:
         s0 = {k: getattr(L.stats, k) for k in ("tx_retx", "rx_crc_err", "timeouts", "rx_nack")}
         rtt0 = len(L.stats.rtt_samples)
         b0 = self.br.stats()
+        w0 = self.writes
         first = self.next_msg
         sent = got = errors = 0
         self.rx.clear()
@@ -76,10 +97,12 @@ class LinkSession:
             while sent < n_msgs and sent - got < APP_INFLIGHT and L.window_free() > 0:
                 L.send(payload(first + sent, size), now)
                 sent += 1
+            self._flush()
             data = self.br.read_available()
             if data:
                 L.rx_bytes(data, self.now())
             L.poll(self.now())
+            self._flush()
             while self.rx:
                 p = self.rx.pop(0)
                 if p != payload(first + got, size):
@@ -101,7 +124,7 @@ class LinkSession:
                          sum(rtts) / len(rtts) if rtts else 0.0,
                          (b1.to_fpga.flips + b1.to_pc.flips) - (b0.to_fpga.flips + b0.to_pc.flips),
                          (b1.to_fpga.drops + b1.to_pc.drops) - (b0.to_fpga.drops + b0.to_pc.drops),
-                         100.0 * cpu / dt if dt > 0 else 0.0)
+                         100.0 * cpu / dt if dt > 0 else 0.0, self.writes - w0)
 
 
 def header() -> str:
