@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import queue
 import threading
+import sys
 import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -239,5 +240,15 @@ def make_handler(mon: Monitor):
     return Handler
 
 
+class _Server(ThreadingHTTPServer):
+    # On Windows, SO_REUSEADDR lets a second dashboard bind a port an old one still holds, and the
+    # browser keeps talking to the old one. Fail loudly instead.
+    allow_reuse_address = sys.platform != "win32"
+
+
 def serve(mon: Monitor, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), make_handler(mon))
+    try:
+        return _Server((host, port), make_handler(mon))
+    except OSError as e:
+        raise OSError(f"port {port} is already in use - another dashboard is probably still running "
+                      f"(close it, or use --http-port): {e}") from e
