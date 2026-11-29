@@ -65,6 +65,7 @@ class Monitor(threading.Thread):
             ep = self.make_endpoint()
             ep.timeout_s = 10.0
             ep.connect(timeout_s=5.0)
+            ep.timeout_s = 3.0                       # keep the page live on a very noisy line
             v = ep.version()
             cfg = ep.get_config()
             with self.lock:
@@ -75,8 +76,12 @@ class Monitor(threading.Thread):
             prev = ep.stats()
             b_prev = self.br.stats()
             while not self._stop_evt.is_set():
-                while not self.cmds.empty():
-                    self._apply(ep, self.cmds.get())
+                try:
+                    while not self.cmds.empty():
+                        self._apply(ep, self.cmds.get())
+                except TimeoutError as e:            # e.g. a window change on a very noisy line
+                    with self.lock:
+                        self.error = "command not acknowledged yet: " + str(e)
                 while self.load and ep.link.window_free() > 0:
                     ep.link.send(bytes([mgmt.CHAN_DATA]) + seq.to_bytes(4, "little") + bytes(PAYLOAD), ep.now())
                     seq += 1
@@ -91,9 +96,21 @@ class Monitor(threading.Thread):
                 if now >= t_next:
                     dt = now - (t_next - self.period)
                     t_next = now + self.period
-                    h = ep.health()
-                    st = ep.stats()
-                    b = self.br.stats()
+                    try:
+                        h = ep.health()
+                        st = ep.stats()
+                        b = self.br.stats()
+                    except TimeoutError:
+                        # Too noisy for a reply within the timeout: keep the link and the page
+                        # running and record the gap instead of stopping.
+                        with self.lock:
+                            self.error = "no answer from the board in this period (very noisy line) - still trying"
+                            self.samples.append({"t": round(time.time(), 1), "state": "NO REPLY", "goodput_kBps": 0.0,
+                                                 "frame_err_pct": 0.0, "retx_pct": 0.0, "rtt_ms": 0, "board_retx": 0,
+                                                 "board_crc": 0, "rx_busy": 0, "dropped": 0,
+                                                 "host_rto_ms": ep.link.rto_cur, "injected": 0})
+                        echoed = 0
+                        continue
                     d = {k: st[k] - prev[k] for k in ("tx_retx", "rx_crc_err", "rx_busy", "msg_dropped")}
                     sample = {"t": round(time.time(), 1), "state": h.state,
                               "goodput_kBps": round(echoed * PAYLOAD / dt / 1000, 2),
@@ -105,6 +122,7 @@ class Monitor(threading.Thread):
                     prev, b_prev, echoed = st, b, 0
                     with self.lock:
                         self.samples.append(sample)
+                        self.error = None
         except Exception as e:                       # shown on the page instead of a silent stop
             with self.lock:
                 self.error = f"{type(e).__name__}: {e}"
@@ -139,7 +157,7 @@ button.on{border-color:var(--a);color:var(--a)}#err{color:var(--down);padding:0 
 <span class="meta">Bridge fault injection:</span>
 <button data-f="0">no faults</button><button data-f="1000">0.1 % bit flips</button><button data-f="3000">0.3 % bit flips</button><button data-f="10000">1 % bit flips</button>
 </div><div id="err"></div>
-<div class="card" style="margin:8px 24px 0"><h2>Health over time<span class="legend"><i style="background:var(--up)"></i>UP<i style="background:var(--deg)"></i>DEGRADED<i style="background:var(--down)"></i>DOWN</span></h2><canvas id="c_state" style="height:26px"></canvas></div>
+<div class="card" style="margin:8px 24px 0"><h2>Health over time<span class="legend"><i style="background:var(--up)"></i>UP<i style="background:var(--deg)"></i>DEGRADED<i style="background:var(--down)"></i>DOWN<i style="background:var(--dim)"></i>no reply</span></h2><canvas id="c_state" style="height:26px"></canvas></div>
 <main>
 <div class="card"><h2>Goodput (echoed payload)<b id="v_gp"></b></h2><canvas id="c_gp"></canvas></div>
 <div class="card"><h2>Bad frames at the board / retransmitted<b id="v_err"></b></h2><canvas id="c_err"></canvas>
@@ -149,7 +167,7 @@ button.on{border-color:var(--a);color:var(--a)}#err{color:var(--down);padding:0 
 <div class="legend"><i style="background:var(--a)"></i>injected bit flips<i style="background:var(--deg)"></i>frames held back (rx busy)<i style="background:var(--down)"></i>messages lost</div></div>
 </main>
 <script>
-const C={UP:'var(--up)',DEGRADED:'var(--deg)',DOWN:'var(--down)'};
+const C={UP:'var(--up)',DEGRADED:'var(--deg)',DOWN:'var(--down)','NO REPLY':'var(--dim)'};
 const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v.slice(4,-1)).trim();
 function draw(id,series,colors,unit,minMax){const cv=document.getElementById(id),r=devicePixelRatio||1;
  cv.width=cv.clientWidth*r;cv.height=cv.clientHeight*r;const g=cv.getContext('2d');g.scale(r,r);

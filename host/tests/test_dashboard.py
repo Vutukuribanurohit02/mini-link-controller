@@ -68,3 +68,33 @@ def test_dashboard_serves_live_health(devlib):  # noqa: F811
         mon.stop()
         mon.join(timeout=5)
         br.close()
+
+
+def test_dashboard_survives_a_line_too_noisy_to_answer(devlib):  # noqa: F811
+    """At very high error rates management replies time out; the page must keep updating and
+    accept commands, then recover when the faults stop (found on the board at 1 % bit flips)."""
+    br = Bridge(TwinPort(devlib))
+    mon = dashboard.Monitor(br, lambda: mgmt.Endpoint(br.write, br.read_available, window=16, rto_ms=60, arq=1),
+                            period_s=0.5)
+    mon.start()
+    try:
+        assert mon.ready.wait(15) and mon.error is None, mon.error
+        mon.command({"load": True, "flip_ppm": 20000})          # 2 % of bytes flipped
+        time.sleep(8)
+        assert mon.is_alive()
+        mon.command({"flip_ppm": 0})
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            snap = mon.snapshot()
+            if snap["samples"] and snap["samples"][-1]["state"] in ("UP", "DEGRADED") and snap["flip_ppm"] == 0 \
+                    and snap["samples"][-1]["goodput_kBps"] > 0:
+                break
+            time.sleep(0.5)
+        snap = mon.snapshot()
+        assert mon.is_alive() and snap["flip_ppm"] == 0
+        assert snap["samples"][-1]["goodput_kBps"] > 0, snap["samples"][-5:]
+        assert all(s["dropped"] == 0 for s in snap["samples"])
+    finally:
+        mon.stop()
+        mon.join(timeout=10)
+        br.close()
