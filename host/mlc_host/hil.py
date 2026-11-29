@@ -47,6 +47,8 @@ class CaseResult:
     out_of_order: int = 0
     board_dropped: int = 0
     board_retx: int = 0
+    board_timeouts: int = 0
+    board_nack_rx: int = 0
     board_crc: int = 0
     board_busy: int = 0
     host_retx: int = 0
@@ -160,6 +162,8 @@ class Runner:
         r.health, r.health_err_pct = h.state, h.frame_err_ppm / 10000
         r.board_dropped = s1["msg_dropped"] - s0["msg_dropped"]
         r.board_retx = s1["tx_retx"] - s0["tx_retx"]
+        r.board_timeouts = s1["timeouts"] - s0["timeouts"]
+        r.board_nack_rx = s1["rx_nack"] - s0["rx_nack"]
         r.board_crc = s1["rx_crc_err"] - s0["rx_crc_err"]
         r.board_busy = s1["rx_busy"] - s0["rx_busy"]
         r.host_retx = self.ep.link.stats.tx_retx - retx0

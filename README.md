@@ -1,34 +1,75 @@
 # Mini Link Controller
 
-A small data-center-style link controller on an FPGA: a NEORV32 RISC-V soft core on a Digilent
-Nexys A7 runs FreeRTOS firmware in C11 with a data-link-layer protocol (byte-stuffed framing, CRC,
-ACK/NACK, sliding-window retransmit), a fixed-point Q15 DSP pipeline, link-health monitoring, and
-a versioned customer-facing C API driven by a Python host tool over UART. An STM32L4S5
-(Cortex-M4) Discovery board sits on the link as a bridge and wire-level fault injector.
+[![ci](https://github.com/Vutukuribanurohit02/mini-link-controller/actions/workflows/ci.yml/badge.svg)](https://github.com/Vutukuribanurohit02/mini-link-controller/actions/workflows/ci.yml)
+![C11](https://img.shields.io/badge/firmware-C11%20%7C%20FreeRTOS-blue)
+![RISC-V](https://img.shields.io/badge/CPU-NEORV32%20RISC--V%20on%20Artix--7-orange)
+![MISRA](https://img.shields.io/badge/static%20analysis-cppcheck%20%2B%20MISRA-green)
 
-> Status: **Week 1 complete on hardware; Week 2 link protocol running on hardware** (FreeRTOS on NEORV32, Nexys A7, timing met at 100 MHz); **Week 2 link protocol done in simulation**, next is running it over the board's link pins. See [docs/PLAN.md](docs/PLAN.md).
+**A reliable serial link controller built end to end:** RISC-V soft core on an FPGA, FreeRTOS
+firmware, a data-link protocol with selective repeat, a versioned customer C API, link-health
+monitoring, firmware update over the link, and a hardware-in-the-loop test bench with fault
+injection. Every number below was measured on the board.
+
+```mermaid
+flowchart LR
+    subgraph Laptop["Laptop (Python host tool: mlc)"]
+        CLI["mlc status / config / health<br/>hil · dashboard · update"]
+    end
+    subgraph STM32["STM32L4S5 bridge (Cortex-M4)"]
+        FI["USB ⇄ UART 625 kbaud<br/>seeded bit-flip / byte-drop injector"]
+    end
+    subgraph FPGA["Nexys A7 · Artix-7 @ 100 MHz"]
+        CPU["NEORV32 RV32IMC<br/>+ custom Q15 DSP instructions"]
+        UART["UART v2 (APB, own RTL)"]
+        FW["FreeRTOS firmware:<br/>link (GBN/SR) · mlc_api · health<br/>management · update loader · DSP"]
+        CPU --- UART
+        CPU --- FW
+    end
+    CLI <-->|USB VCP| FI <-->|wires| UART
+```
+
+### Results at a glance (measured on hardware)
+
+| What | Result |
+|---|---|
+| Link throughput, clean | 46.9 kB/s goodput = 94 % of the protocol ceiling at 625 kbaud (was 32.0 kB/s before profiling-driven fixes) |
+| Selective repeat vs Go-Back-N | 0.1 % bit errors: 12.2 → 32.5 kB/s (×2.7); 0.3 %: 2.7 → 21.0 kB/s (×7.8); resends per bad frame 4.0 → 1.0 |
+| Reliability under injected faults | HIL suite 8/8 in every mode: 22,474 messages through 3,436 injected bit flips and byte drops, 0 lost / corrupt / reordered |
+| Link health | DOWN within 2 s of a pulled wire, DEGRADED under every fault case, UP again at full speed when faults stop |
+| Interrupt load | 14× fewer UART interrupts (361,984 → 25,220 per 5,000 messages); ISR share of CPU 50 % → 7 % |
+| CRC | table-driven CRC-16: 19,315 → 2,936 cycles per 72-byte frame (×6.5) |
+| DSP on the RISC-V core | custom CFU instructions: FIR ×4.3, FFT-256 ×4.0 vs reference C, bit-exact, 100k-vector hardware/model check 0 mismatches |
+| FPGA | timing met at 100 MHz: WNS +0.835 ns base SoC (3.8 % LUTs), +0.755 ns with the custom DSP instructions |
+| Bugs found by testing on hardware | ACKed messages lost behind a full receive queue (76 → 0 with flow control); UART RX-tail stall (54 → 4 ms); SR deadlock and RTT inflation (found by the HIL twin) |
+
+![Bench: laptop → STM32 bridge → Nexys A7](docs/media/week2_bridge_setup.jpg)
+
+**Demo:** [docs/DEMO.md](docs/DEMO.md) (2-minute walkthrough: HIL run, live dashboard with fault
+injection, wire pull, firmware update over the link). Details per milestone are below and in
+[results/](results/).
 
 ## Repository layout
 
 ```
 fw/                 firmware (C11, CMake)
-  include/mlc/      public headers: status codes, API version (mlc_api.h arrives in M4)
-  src/link/         CRC-16/32, byte stuffing, frame codec, Go-Back-N engine (mlc_link)
-  src/dsp/          Q15 FIR + FFT (M3)
-  src/health/       link statistics (M4)
-  platform/         qemu_virt/ (CI), neorv32/ (UART v2 driver), host/
-  app/boot/         FreeRTOS boot app: probe, loopback self-test, echo/stats/heartbeat tasks
-  tests/unit/       Unity tests, built for host and for RV32 under QEMU
+  include/mlc/      public headers: mlc_api.h (customer API v1.1), mlc_mgmt.h, status codes
+  src/link/         CRC-16/32, byte stuffing, frame codec, Go-Back-N / selective-repeat engine
+  src/api/          API layer (handle, health monitor, flow control) and management service
+  src/update/       firmware-update loader protocol core
+  src/dsp/          Q15 FIR + FFT, custom-instruction kernels
+  platform/         qemu_virt/ (CI), neorv32/ (UART v2 driver, RAM-resident update loader)
+  app/boot/         FreeRTOS application: link task, console, stats, DSP bench
+  tests/unit/       Unity tests, built for host (ASan/UBSan) and for RV32 under QEMU
   tests/sim/        deterministic two-endpoint link simulator with fault injection
-  tools/            link_sweep: simulated goodput vs window and channel quality
-hw/                 RTL: mlc_top.sv, neorv32_mlc.vhd, xbus2apb_bridge.sv; testbenches
+  tools/            link_sweep (simulated goodput), check_loader.py (loader isolation check)
+hw/                 RTL: mlc_top.sv, neorv32_mlc.vhd, xbus2apb_bridge.sv, mlc_cfu_dsp.vhd
   vivado/           build.tcl / program.tcl (non-project flow), Nexys A7 XDC
-  sim/              full-system sim: GHDL-converted NEORV32 + bridge + UART v2 + firmware
-  BRINGUP.md        step-by-step board bring-up with pass criteria
-  ext/fpga-portfolio  submodule: Project 1 UART (v1 → v2 is developed there)
-host/               Python host tool (mlc_host): framing/CRC mirror, link client, CLI
-docs/               architecture/plan, UART v2 register spec, MISRA notes
-scripts/            bootstrap.sh (pinned submodules)
+  sim/              full-system sim: GHDL-converted NEORV32 + UART v2 + firmware
+  BRINGUP.md        step-by-step board procedures with pass criteria
+stm32/bridge/       STM32L4 bridge + fault injector (register-level CMSIS)
+host/               Python host tool (mlc_host): link engine port, mgmt client, CLI, HIL,
+                    dashboard, updater; tests incl. a software twin of the bench
+results/            measured results per milestone, with screenshots in docs/media/
 third_party/        Unity v2.6.1, FreeRTOS-Kernel V11.3.3, NEORV32 (pinned commit)
 ```
 
@@ -169,6 +210,16 @@ Go-Back-N that selective repeat would address.
 - Every call returns an `mlc_status_t` (`fw/include/mlc/mlc_status.h`, append-only numbering).
   `mlc_open` refuses a caller built against another major version with `E_VERSION`.
 
+**C++17 wrapper** — [`fw/include/mlc/mlc.hpp`](fw/include/mlc/mlc.hpp), header-only:
+- `mlc::Link` closes the endpoint in its destructor (RAII).
+- `mlc::Status` is an enum class; `std::optional` is used for receive, stats and health.
+- The platform hooks are `std::function`, so lambdas with captures work.
+- A builder-style `mlc::Config`.
+- No exceptions or RTTI.
+
+`tests/cpp/test_mlc_cpp.cpp` runs two wrapped endpoints over in-memory pipes (built with
+`-fno-exceptions -fno-rtti -Werror` and ASan/UBSan).
+
 **Link health** — evaluated in `mlc_poll`:
 - Each end sends a keepalive (empty CTRL frame) after 500 ms without sending anything.
 - **DOWN**: no valid frame received for 2 s.
@@ -260,9 +311,11 @@ Two bugs were found and fixed on the way, both by the HIL twin.
 - **Inflated RTT samples.** Samples taken from cumulative ACKs after gap repair inflated the RTT
   estimate to about 1 s. SACKed frames are now sampled at their SACK.
 
-Regression tests cover both. Simulated goodput at 1e-3 byte errors: Go-Back-N peaks at 49 % of
+Regression tests cover both. **On the board** (same 8 HIL cases): 0.1 % bit flips go from
+12.2 to 32.5 kB/s (×2.7) and 0.3 % from 2.7 to 21.0 kB/s (×7.8), with 0 messages lost
+([results/week6_sr.md](results/week6_sr.md)). Simulated goodput at 1e-3 byte errors: Go-Back-N peaks at 49 % of
 the line (W=8), and SR reaches 68 % (W=16). With 5 % frame drops added it goes from 34 % to
-63 %. Full tables: [results/link_sim_sr.md](results/link_sim_sr.md).
+61 %. Full tables: [results/link_sim_sr.md](results/link_sim_sr.md).
 
 **Live dashboard** (`mlc dashboard`): a local web page that shows the following, live:
 - health over time
@@ -277,10 +330,47 @@ library, with no external scripts. Steps: [hw/BRINGUP.md](hw/BRINGUP.md) section
 
 ![Dashboard (software twin)](docs/media/dashboard_twin.png)
 
+## Week 6 — firmware update over the link
+
+`mlc update --image neorv32_exe.bin` installs new firmware through the same serial link, with
+no USB upload or bootloader keys. The steps:
+
+- **Host checks.** The tool checks the NEORV32 header and checksum, then sends UPDATE(size,
+  CRC-32) on the management channel.
+- **Handover.** Once the reply has been acknowledged, the firmware hands over to an update
+  loader ([`mlc_ldr_core.h`](fw/src/update/mlc_ldr_core.h),
+  [`mlc_loader.c`](fw/platform/neorv32/mlc_loader.c)). The loader runs from **data RAM**, with
+  interrupts off, while it rewrites instruction memory.
+- **Transfer.** The image goes over in 240-byte chunks. Each chunk is framed with a CRC-16 and
+  acknowledged, and is retried and idempotent. After the transfer, the board computes the
+  CRC-32 of what it wrote and starts the image only if it matches.
+- **Reboot.** The new image boots with a marker in `mscratch` and switches link mode on by
+  itself. The host reconnects and reads the new firmware id (the git hash of the build).
+- **Recovery.** An interrupted transfer leaves the loader waiting; re-running the command finds
+  it and resumes.
+
+**Verification**
+- `fw/tools/check_loader.py` runs in CI. It compiles the loader and fails if any code or data
+  falls outside the RAM-resident section, or if any relocation points outside it (no calls to
+  `memcpy`, no tables or string constants in instruction memory). A planted lookup table makes
+  it fail.
+- Host tests run the real device app and the real loader core against a 64 KB stand-in for
+  instruction memory behind the bridge model. They cover:
+  - a clean update
+  - an update under 0.2 % bit flips
+  - a corrupted image, which is refused before starting
+  - an interrupted update that resumes
+  - the CLI
+- Full-system simulation on the RTL covers UPDATE, the handover, the loader running from data
+  RAM, the CRC-32 over instruction memory, the jump and the reboot into link mode. The simulated
+  instruction memory is a ROM, so the writes themselves are covered by the host tests and the
+  board run (pending).
+
 ## Results
 
 | Milestone | Measured | Where |
 |---|---|---|
+| Week 6 (hw) | Selective repeat on the board, same HIL cases: 0.1 % bit flips 12.2 → 32.5 kB/s (×2.7), 0.3 % flips 2.7 → 21.0 kB/s (×7.8), resends per error 4.0 → 1.0–1.3; 22,474 messages, 0 lost; live dashboard | [results/week6_sr.md](results/week6_sr.md) |
 | Week 5 (hw) | `mlc hil`: 8 scripted fault cases on the board, 15,996 messages, 1,677 injected flips/drops, 0 lost/corrupt/reordered; health verdicts match; Go-Back-N cost measured (0.1 % flips: 43.3 → 13.5 kB/s) | [results/week5_results.md](results/week5_results.md) |
 | Week 4 (sim) | C API v1.0.0 + health monitor (UP/DEGRADED/DOWN) + management protocol + `mlc status/health/config` CLI; 13 API tests (host + QEMU), CLI tested against the real C device code, SoC sim LINK PASS; driver RX-tail fix (sim wire test 54 → 4 ms). Board: CLI config/health over the real link, 0 bad frames in 20 s of load, DOWN after 2 s, DEGRADED under 0.3 % flips; receive-queue loss found under faults (76 lost) fixed with flow control (0 lost); link still 46.9 kB/s | [results/week4_api.md](results/week4_api.md) |
 | Week 1 | 100 MHz closure (WNS +0.835 ns) at 3.8 % LUTs; FreeRTOS boots; self-test matches simulation to within 12 cycles; 2.6 MB over a real wire at 625 k and 115.2 kbaud with 0 errors | [results/week1_hw.md](results/week1_hw.md) |

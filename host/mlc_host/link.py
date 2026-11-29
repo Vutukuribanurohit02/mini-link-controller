@@ -16,7 +16,7 @@ from .stuffing import Deframer
 MAX_WINDOW = 16
 RTO_MAX_MULT = 8
 SACK_BYTES = (MAX_WINDOW + 6) // 8
-RTO_MIN_MS = 20
+RTO_MIN_MS = 40
 
 
 @dataclass

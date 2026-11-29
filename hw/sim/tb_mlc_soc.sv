@@ -31,7 +31,14 @@ module tb_mlc_soc;
     // ---------------- console decoder ----------------
     string line = "";
     bit    sched_started = 0, selftest_ok = 0, probe_ok = 0, wire_pass = 0, wire_fail = 0, link_on = 0;
-    bit    dsp_pass = 0, dsp_done = 0;
+    bit    dsp_pass = 0, dsp_done = 0, upd_handover = 0, upd_boot = 0;
+    int    link_on_count = 0;
+    // another task's console line can be cut short and run into the next one: search anywhere
+    function automatic bit has(string s, string sub);
+        for (int i = 0; i + sub.len() <= s.len(); i++)
+            if (s.substr(i, i + sub.len() - 1) == sub) return 1;
+        return 0;
+    endfunction
     int    stats_lines = 0, keys_lines = 0, baud_ok = 0;
     initial begin
         logic [7:0] c;
@@ -49,7 +56,9 @@ module tb_mlc_soc;
                 if (line.len() > 14 && line.substr(0, 14) == "wire test: PASS") wire_pass = 1;
                 if (line.len() > 5 && line.substr(0, 4) == "keys:") keys_lines++;
                 if (line.len() > 13 && line.substr(0, 12) == "link baud: ok") baud_ok++;
-                if (line.len() > 13 && line.substr(0, 12) == "link mode: ok") link_on = 1;
+                if (line.len() > 13 && line.substr(0, 12) == "link mode: ok") begin link_on = 1; link_on_count++; end
+                if (has(line, "handing over to the loader")) upd_handover = 1;
+                if (has(line, "started by the update loader")) upd_boot = 1;
                 if (line == "dsp bench: PASS") begin dsp_pass = 1; dsp_done = 1; end
                 if (line == "dsp bench: FAIL") dsp_done = 1;
                 if (line.len() > 14 && line.substr(0, 14) == "wire test: FAIL") wire_fail = 1;
@@ -150,6 +159,45 @@ module tb_mlc_soc;
         link_cap = 1'b0;
         $fclose(link_fd);
         $display("link: sent %0d wire bytes in link mode", lvec_n);
+
+        // firmware update over the link: UPDATE request, ACK its reply, then the loader protocol
+        begin
+            logic [7:0] uv [0:511];
+            int un;
+            int ldr_fd;
+            for (int i = 0; i < 512; i++) uv[i] = 8'hxx;
+            $readmemh("build/soc_upd_req.hex", uv);
+            un = 0; while (un < 512 && !$isunknown(uv[un])) un++;
+            for (int i = 0; i < un; i++) link_send(uv[i]);
+            #(LINK_BIT * 10 * 120);                      // the device answers
+            for (int i = 0; i < 512; i++) uv[i] = 8'hxx;
+            $readmemh("build/soc_upd_ack.hex", uv);
+            un = 0; while (un < 512 && !$isunknown(uv[un])) un++;
+            for (int tries = 0; tries < 20 && !upd_handover; tries++) begin
+                for (int i = 0; i < un; i++) link_send(uv[i]);
+                #(LINK_BIT * 10 * 200);
+            end
+            if (!upd_handover) begin $display("ERROR: no handover to the update loader"); errors++; end
+            #(LINK_BIT * 10 * 50);
+            ldr_fd = $fopen("build/soc_ldr_out.hex", "w");
+            link_fd = ldr_fd;
+            link_cap = 1'b1;
+            for (int i = 0; i < 512; i++) uv[i] = 8'hxx;
+            $readmemh("build/soc_ldr_in.hex", uv);
+            un = 0; while (un < 512 && !$isunknown(uv[un])) un++;
+            for (int i = 0; i < un; i++) begin
+                link_send(uv[i]);
+                if (i > 0 && uv[i] == 8'h7E && uv[i-1] != 8'h7E) #(LINK_BIT * 10 * 150);   // after each frame: the 1 KB CRC-32 takes ~1.2 ms
+            end
+            wait (upd_boot || $realtime > 190.0e6);
+            #(LINK_BIT * 10 * 20);
+            link_cap = 1'b0;
+            $fclose(ldr_fd);
+            if (!upd_boot) begin $display("ERROR: the image did not restart from the loader"); errors++; end
+            wait (link_on_count >= 2 || $realtime > 195.0e6);
+            if (link_on_count < 2) begin $display("ERROR: link mode not back on after the update boot"); errors++; end
+            $display("update: handover %0d, loader-started boot %0d, link mode back %0d", upd_handover, upd_boot, link_on_count >= 2);
+        end
 
         if (baud_ok != 2) begin $display("ERROR: baud switch lines %0d, expected 2", baud_ok); errors++; end
         if (keys_lines != 0) begin $display("ERROR: %0d spurious console key events", keys_lines); errors++; end

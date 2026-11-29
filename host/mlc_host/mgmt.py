@@ -23,6 +23,7 @@ OP_GET_HEALTH = 0x03
 OP_GET_CONFIG = 0x04
 OP_SET_CONFIG = 0x05
 OP_RESET_STATS = 0x06
+OP_UPDATE = 0x07
 OP_RESPONSE = 0x80
 
 # MLC_STAT_* order: mlc_link_stats_t fields, then the API counters
@@ -175,7 +176,10 @@ class Endpoint:
     def version(self) -> Dict[str, int]:
         _, p = self.request(OP_VERSION)
         v, mx = struct.unpack("<II", p[:8])
-        return {"api_version": v, "major": v >> 16, "minor": (v >> 8) & 0xFF, "patch": v & 0xFF, "max_message": mx}
+        out = {"api_version": v, "major": v >> 16, "minor": (v >> 8) & 0xFF, "patch": v & 0xFF, "max_message": mx}
+        if len(p) >= 12:
+            out["fw_id"] = struct.unpack("<I", p[8:12])[0]
+        return out
 
     def stats(self) -> Dict[str, int]:
         vals: List[int] = []

@@ -2,7 +2,7 @@
 # Full-system simulation: firmware (fw/app/boot, SIM=1) running on NEORV32 + bridge + UART v2.
 #   hw/sim/run_soc_sim.sh                  # uses the UART in hw/ext/fpga-portfolio
 #   UART_DIR=/path/to/rtl hw/sim/run_soc_sim.sh
-# Needs: ghdl (>= 4, with synth), iverilog, riscv-none-elf-gcc on PATH. Takes ~3 minutes.
+# Needs: ghdl (>= 4, with synth), iverilog, riscv-none-elf-gcc on PATH. Takes ~40 minutes.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 UART_DIR="${UART_DIR:-$ROOT/hw/ext/fpga-portfolio/project1-uart/rtl}"
@@ -35,7 +35,10 @@ iverilog -g2012 -DMLC_GHDL_NETLIST -s tb_mlc_soc -o "$B/soc.vvp" \
 
 echo "== run"
 python3 "$ROOT/hw/sim/link_vectors.py" gen "$B/soc_link_in.hex"
+python3 "$ROOT/hw/sim/link_vectors.py" gen-update "$B" "$ROOT/fw/app/boot/elf.bin"
 (cd "$ROOT/hw/sim" && stdbuf -oL vvp -n "$B/soc.vvp") | tee "$B/soc.log"
 python3 "$ROOT/hw/sim/link_vectors.py" check "$B/soc_link_out.hex" | tee -a "$B/soc.log"
+python3 "$ROOT/hw/sim/link_vectors.py" check-update "$B/soc_ldr_out.hex" | tee -a "$B/soc.log"
 grep -q "SOC PASS" "$B/soc.log"
 grep -q "LINK PASS" "$B/soc.log"
+grep -q "UPDATE PASS" "$B/soc.log"

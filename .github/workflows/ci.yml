@@ -49,6 +49,8 @@ jobs:
         run: riscv-none-elf-size build/qemu/libmlc_link.a | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build NEORV32 boot firmware (FreeRTOS + UART v2 driver)
         run: make -C fw/app/boot exe
+      - name: Update loader runs from data RAM only (no references into instruction memory)
+        run: python3 fw/tools/check_loader.py fw/app/boot/main.elf
 
   stm32-bridge:
     name: STM32 bridge firmware (Cortex-M4)

@@ -98,6 +98,16 @@ mlc_add_test(test_link)
 mlc_add_test(test_dsp)
 mlc_add_test(test_api)
 
+# ---- C++17 wrapper test (host only) -----------------------------------------
+if(MLC_TARGET STREQUAL "host")
+    enable_language(CXX)
+    add_executable(test_mlc_cpp tests/cpp/test_mlc_cpp.cpp)
+    set_target_properties(test_mlc_cpp PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    target_compile_options(test_mlc_cpp PRIVATE -Wall -Wextra -Wpedantic -Werror -Wconversion -Wshadow -fno-exceptions -fno-rtti ${MLC_SAN})
+    target_link_libraries(test_mlc_cpp PRIVATE mlc_api ${MLC_SAN})
+    add_test(NAME test_mlc_cpp COMMAND test_mlc_cpp)
+endif()
+
 # ---- Tools (host only) -------------------------------------------------------
 if(MLC_TARGET STREQUAL "host")
     add_executable(link_sweep tools/link_sweep.c)

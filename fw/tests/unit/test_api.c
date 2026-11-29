@@ -93,6 +93,8 @@ static void run(uint32_t ms, mlc_dev_t *dev_b)
     }
 }
 
+static uint32_t rd32(const uint8_t *p);
+
 static mlc_config_t defaults(void)
 {
     mlc_config_t c;
@@ -369,6 +371,47 @@ static void test_selective_repeat_session_chosen_by_peer(void)
     TEST_ASSERT_GREATER_THAN(0U, g_b.link.stats.rx_crc_err);
 }
 
+static void test_update_request_arms_the_platform(void)
+{
+    mlc_config_t c = defaults();
+    mlc_dev_t    dev;
+    uint8_t      m[MLC_MAX_MESSAGE];
+    size_t       n;
+    open_pair(&c);
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_dev_init(&dev, &g_b));
+    dev.fw_id = 0xC0DE1234U;
+    const uint8_t ver[3] = { MLC_CHAN_MGMT, MLC_OP_VERSION, 1U };
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_send(&g_a, ver, sizeof ver));
+    run(10U, &dev);
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_recv(&g_a, m, sizeof m, &n));
+    TEST_ASSERT_EQUAL(16U, n);
+    TEST_ASSERT_EQUAL_HEX32(0xC0DE1234U, rd32(&m[12]));
+
+    uint8_t up[11] = { MLC_CHAN_MGMT, MLC_OP_UPDATE, 2U, 0x00, 0xE4, 0, 0, 0x78, 0x56, 0x34, 0x12 };  /* 58368 B */
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_send(&g_a, up, sizeof up));
+    run(10U, &dev);
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_recv(&g_a, m, sizeof m, &n));
+    TEST_ASSERT_EQUAL_INT8(MLC_E_STATE, (int8_t)m[3]);                /* platform said: unsupported */
+    TEST_ASSERT_EQUAL(0U, dev.update_pending);
+
+    dev.update_max = 65536U;
+    up[2] = 3U; up[4] = 0x01; up[5] = 0x01;                              /* 0x10100 > max */
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_send(&g_a, up, sizeof up));
+    run(10U, &dev);
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_recv(&g_a, m, sizeof m, &n));
+    TEST_ASSERT_EQUAL_INT8(MLC_E_ARG, (int8_t)m[3]);
+    up[2] = 4U; up[4] = 0xE4; up[5] = 0x00;
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_send(&g_a, up, sizeof up));
+    run(10U, &dev);
+    TEST_ASSERT_EQUAL(MLC_OK, mlc_recv(&g_a, m, sizeof m, &n));
+    TEST_ASSERT_EQUAL_INT8(MLC_OK, (int8_t)m[3]);
+    TEST_ASSERT_EQUAL_UINT8(4U, m[2]);
+    TEST_ASSERT_EQUAL(1U, dev.update_pending);
+    TEST_ASSERT_EQUAL(58368U, dev.update_size);
+    TEST_ASSERT_EQUAL_HEX32(0x12345678U, dev.update_crc);
+    TEST_ASSERT_EQUAL(1, mlc_link_idle(&g_b.link));                    /* reply acknowledged */
+}
+
 /* ---------------- reconfiguration ---------------- */
 static void test_set_config_window_and_fcs_rule(void)
 {
@@ -423,7 +466,7 @@ static void test_mgmt_requests(void)
 
     const uint8_t ver[3] = { MLC_CHAN_MGMT, MLC_OP_VERSION, 0x42U };
     n = mgmt(ver, sizeof ver, r);
-    TEST_ASSERT_EQUAL(12U, n);
+    TEST_ASSERT_EQUAL(16U, n);
     TEST_ASSERT_EQUAL_UINT8(MLC_CHAN_MGMT, r[0]);
     TEST_ASSERT_EQUAL_UINT8(MLC_OP_VERSION | MLC_OP_RESPONSE, r[1]);
     TEST_ASSERT_EQUAL_UINT8(0x42U, r[2]);
@@ -546,6 +589,7 @@ int main(void)
     RUN_TEST(test_full_queue_pauses_link_without_loss);
     RUN_TEST(test_set_config_window_and_fcs_rule);
     RUN_TEST(test_selective_repeat_session_chosen_by_peer);
+    RUN_TEST(test_update_request_arms_the_platform);
     RUN_TEST(test_mgmt_requests);
     RUN_TEST(test_device_app_echo_and_mgmt_over_the_link);
     return UNITY_END();

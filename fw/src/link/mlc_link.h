@@ -43,7 +43,7 @@
 
 #define MLC_LINK_MAX_WINDOW   (16U)
 #define MLC_LINK_SACK_BYTES   ((MLC_LINK_MAX_WINDOW + 6U) / 8U)   /**< bits for frames ack+1 .. ack+W-1 */
-#define MLC_LINK_RTO_MIN_MS   (20U)     /**< adaptive RTO floor (SR mode) */
+#define MLC_LINK_RTO_MIN_MS   (40U)     /**< adaptive RTO floor (SR mode) */
 
 /* CTRL frame payload byte 0 (an empty CTRL frame is a keepalive) */
 #define MLC_CTRL_RESET        (0x01U)   /**< peer restarted its session: restart ours, answer RESET_ACK */

@@ -176,3 +176,30 @@ Firmware with API 1.1. Upload it and press `L`, as in section 3. Then from `C:\d
    It opens http://localhost:8765. Click **Traffic: on**, then the fault buttons (0.3 % bit
    flips, then no faults), and watch the health bar, goodput and error charts. Stop it with
    Ctrl+C in PowerShell.
+
+## 10. Firmware update over the link
+
+Put the board in link mode (`L`). The bitstream and the USB/Tera Term upload are not needed for
+an update.
+
+```
+py -m mlc_host.cli version --port COM4                     # note the firmware id
+py -m mlc_host.cli update  --port COM4 --image ..\fw\app\boot\neorv32_exe.bin
+py -m mlc_host.cli update  --port COM4 --image ..\fw\app\boot\neorv32_exe.bin --flip-ppm 2000
+```
+
+The tool works in four steps:
+1. It checks the file's NEORV32 header and checksum.
+2. It sends UPDATE(size, CRC-32) on the management channel. Once the reply is acknowledged, the
+   board hands over to its update loader, which runs from data RAM.
+3. It writes the image in 240-byte chunks, each one acknowledged and retried as needed. The
+   board then compares the CRC-32 of what it wrote with the announced one and only starts the
+   image if they match.
+4. It reconnects to the new firmware, which switches link mode on by itself (Tera Term shows
+   `boot : started by the update loader`), and prints the old and new firmware ids.
+
+If a transfer is cut short, the loader keeps waiting. Run the same command again: it finds the
+loader and resumes.
+
+A power cut during an update loses the image, because instruction memory is RAM. Reprogram the
+bitstream and upload over USB as in sections 1 and 3, just as after any power cycle.

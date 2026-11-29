@@ -13,6 +13,7 @@ Configure / manage / monitor the board over the link (board in link mode, key 'L
     mlc stats   --port COM4 [--reset]
     mlc version --port COM4
     mlc dashboard --port COM4               # live charts at http://localhost:8765
+    mlc update --port COM4 --image neorv32_exe.bin   # firmware update over the link
 
 Hardware-in-the-loop test (8 scripted fault cases, pass/fail, markdown + JSON report):
     mlc hil --port COM4 --out ../results/week5_hil.md
@@ -25,7 +26,7 @@ import sys
 import time
 
 from .bridge import BOTH, Bridge, safe_payload
-from . import dashboard, hil, linktest, mgmt
+from . import dashboard, hil, linktest, mgmt, update
 
 VERSION = "0.5.0"
 ARQ = {"gbn": 0, "sr": 1}
@@ -188,7 +189,8 @@ def cmd_version(args) -> int:
     br, ep = _mgmt(args)
     try:
         v = ep.version()
-        print(f"board API {v['major']}.{v['minor']}.{v['patch']}, max message {v['max_message']} bytes; host tool {VERSION}")
+        print(f"board API {v['major']}.{v['minor']}.{v['patch']}, firmware id 0x{v.get('fw_id', 0):08x}, "
+              f"max message {v['max_message']} bytes; host tool {VERSION}")
     finally:
         br.close()
     return 0
@@ -302,6 +304,34 @@ def cmd_hil(args) -> int:
     return 0 if all(r.passed for r in res) else 1
 
 
+def cmd_update(args) -> int:
+    with open(args.image, "rb") as f:
+        blob = f.read()
+    br = _open(args)
+    br.zero()
+    br.read_available()
+    t0 = time.monotonic()
+    try:
+        if args.flip_ppm:
+            br.set_faults(args.flip_ppm, 0, args.seed)
+            print(f"bridge injects {args.flip_ppm} ppm bit flips during the update")
+        res = update.run(br, blob, lambda: mgmt.Endpoint(br.write, br.read_available, window=args.host_window,
+                                                         rto_ms=args.rto, arq=ARQ[args.arq]))
+    except update.UpdateError as e:
+        print(f"UPDATE FAIL: {e}")
+        return 1
+    finally:
+        try:
+            br.set_faults(0, 0, 1)
+        finally:
+            br.close()
+    ok = res["new_fw_id"] is not None
+    print(f"UPDATE {'PASS' if ok else 'FAIL'}: firmware id 0x{(res['old_fw_id'] or 0):08x} -> "
+          f"0x{(res['new_fw_id'] or 0):08x}, {res['bytes']} bytes, {res['retries']} retries, "
+          f"{time.monotonic() - t0:.1f} s end to end")
+    return 0 if ok else 1
+
+
 def cmd_dashboard(args) -> int:
     br = _open(args)
     br.zero()
@@ -392,6 +422,10 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int, default=11, help="fault-injection seed (reproducible runs)")
     p.add_argument("--board-window", type=int, default=8, help="board send window for the standard cases, 1..16")
     p.add_argument("--out", help="write the markdown report here (and a .json next to it)")
+    p = board("update", cmd_update, "firmware update over the link (board in link mode)")
+    p.add_argument("--image", required=True, help="neorv32_exe.bin to install")
+    p.add_argument("--flip-ppm", type=int, default=0, help="inject bit flips during the update (robustness demo)")
+    p.add_argument("--seed", type=int, default=5)
     p = board("dashboard", cmd_dashboard, "live health dashboard in the browser (board in link mode)")
     p.add_argument("--http-port", type=int, default=8765)
     p.add_argument("--no-browser", action="store_true")

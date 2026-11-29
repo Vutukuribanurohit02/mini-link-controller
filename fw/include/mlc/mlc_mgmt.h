@@ -12,7 +12,7 @@
  * All multi-byte values are little-endian.
  *
  *   op                  args                     response payload
- *   MLC_OP_VERSION      -                        u32 api version, u32 max message
+ *   MLC_OP_VERSION      -                        u32 api version, u32 max message, u32 firmware id
  *   MLC_OP_GET_STATS    u8 page                  u8 page, u8 pages, u8 count, count x u32
  *                                                (pages of MLC_MGMT_STATS_PER_PAGE values from
  *                                                the MLC_STAT_* order below)
@@ -20,6 +20,8 @@
  *   MLC_OP_GET_CONFIG   -                        config block (see below)
  *   MLC_OP_SET_CONFIG   config block             config block now in force
  *   MLC_OP_RESET_STATS  -                        -
+ *   MLC_OP_UPDATE       u32 size, u32 crc32      -  (then the device hands over to its update
+ *                                                    loader once this reply is acknowledged)
  *
  * Config block: u8 window, u8 fcs, then u32 rto_ms, keepalive_ms, down_after_ms,
  * health_period_ms, degraded_frame_err_ppm, degraded_retx_ppm, then u8 arq (27 bytes, API 1.1).
@@ -41,6 +43,7 @@
 #define MLC_OP_GET_CONFIG    (0x04U)
 #define MLC_OP_SET_CONFIG    (0x05U)
 #define MLC_OP_RESET_STATS   (0x06U)
+#define MLC_OP_UPDATE        (0x07U)
 #define MLC_OP_RESPONSE      (0x80U)
 
 #define MLC_MGMT_STATS_COUNT     (25U)  /**< 21 link counters + 4 API counters */
@@ -55,6 +58,11 @@ typedef struct
     size_t        pend_len;
     uint32_t      data_echoed;
     uint32_t      mgmt_requests;
+    uint32_t      fw_id;            /**< reported by VERSION (e.g. build id); set by the platform */
+    uint32_t      update_max;       /**< largest image accepted by UPDATE; 0 = not supported */
+    uint8_t       update_pending;   /**< UPDATE accepted: the platform hands over when the link is idle */
+    uint32_t      update_size;
+    uint32_t      update_crc;
 } mlc_dev_t;
 
 mlc_status_t mlc_dev_init(mlc_dev_t *d, mlc_handle_t *h);

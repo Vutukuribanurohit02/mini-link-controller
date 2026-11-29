@@ -39,6 +39,8 @@ void   dev_rx(dshim_t *s, const uint8_t *p, size_t n) { mlc_rx_bytes(&s->h, p, n
 void   dev_step(dshim_t *s) { mlc_poll(&s->h); mlc_dev_service(&s->dev); }
 int    dev_health(dshim_t *s) { mlc_health_t h; (void)mlc_get_health(&s->h, &h); return (int)h.state; }
 unsigned dev_window(dshim_t *s) { return s->h.cfg.window; }
+void   dev_set_fw(dshim_t *s, unsigned id, unsigned update_max) { s->dev.fw_id = id; s->dev.update_max = update_max; }
+int    dev_handover(dshim_t *s) { return (s->dev.update_pending != 0U) && (mlc_link_idle(&s->h.link) != 0); }
 size_t dev_take_tx(dshim_t *s, uint8_t *dst, size_t cap)
 {
     size_t n = s->out_n < cap ? s->out_n : cap;

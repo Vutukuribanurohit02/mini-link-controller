@@ -24,6 +24,11 @@
 #include "mlc/mlc_api.h"
 #include "mlc/mlc_mgmt.h"
 #include "dsp_bench.h"
+#include "mlc_loader.h"
+
+#ifndef MLC_FW_ID
+#define MLC_FW_ID (0U)          /* build id reported by VERSION; the Makefile passes the git hash */
+#endif
 
 #ifdef MLC_SIM
 #define CONSOLE_BAUD     (1000000U)
@@ -178,6 +183,8 @@ static void link_start(void)
     (void)mlc_config_default(&cfg);
     mlc_status_t st = mlc_open(&s_mlc, &cfg, &port);
     if (st == MLC_OK) { st = mlc_dev_init(&s_dev, &s_mlc); }
+    s_dev.fw_id      = (uint32_t)MLC_FW_ID;
+    s_dev.update_max = MLC_LOADER_IMEM_SIZE;               /* firmware update over the link */
     s_link_mode = (st == MLC_OK) ? 1U : 0U;
     neorv32_uart0_printf("link mode: %s (API %u.%u.%u, window %u, crc16, rto %u ms, keepalive %u ms, echo + mgmt app)\n",
                          status_str(st), mlc_version() >> 16, (mlc_version() >> 8) & 0xFFU, mlc_version() & 0xFFU,
@@ -196,6 +203,12 @@ static void link_step(void)
     mlc_dev_service(&s_dev);                                   /* echo / answer, as window allows */
     mlc_poll(&s_mlc);                                          /* retransmit, keepalive, health */
     s_link_cyc += cyc() - t0;
+    if ((s_dev.update_pending != 0U) && (mlc_link_idle(&s_mlc.link) != 0))   /* reply was ACKed */
+    {
+        neorv32_uart0_printf("update: %u bytes, crc32 0x%x - handing over to the loader\n",
+                             s_dev.update_size, s_dev.update_crc);
+        mlc_loader_enter();                                    /* never returns */
+    }
 }
 
 static void link_echo_task(void *arg)
@@ -354,6 +367,13 @@ int main(void)
                              (uint32_t)LINK_DIV, (uint32_t)(configCPU_CLOCK_HZ / (16U * LINK_DIV)));
     }
     neorv32_gpio_pin_set(1, (st == MLC_OK) ? 1 : 0);    /* LED1 = boot ok */
+    neorv32_uart0_printf("firmware id       : 0x%x\n", (uint32_t)MLC_FW_ID);
+    if (neorv32_cpu_csr_read(CSR_MSCRATCH) == MLC_LOADER_BOOT_MAGIC)
+    {
+        neorv32_cpu_csr_write(CSR_MSCRATCH, 0U);
+        neorv32_uart0_printf("boot              : started by the update loader - link mode on\n");
+        s_link_req = 1U;                                   /* the host expects the link back */
+    }
 
     s_mlc_mutex = xSemaphoreCreateMutexStatic(&s_mlc_mutex_buf);
     (void)xTaskCreateStatic(link_echo_task, "echo",  ECHO_STACK,  NULL, 3, s_echo_stack,  &s_echo_tcb);

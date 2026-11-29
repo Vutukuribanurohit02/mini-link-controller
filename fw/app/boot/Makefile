@@ -13,6 +13,12 @@ APP_SRC += $(wildcard $(ROOT)/fw/src/link/*.c)
 APP_INC += -I $(ROOT)/fw/src/link
 # public API + device app (Week 4)
 APP_SRC += $(wildcard $(ROOT)/fw/src/api/*.c)
+# firmware update over the link: RAM-resident loader
+APP_SRC += $(ROOT)/fw/platform/neorv32/mlc_loader.c
+APP_INC += -I $(ROOT)/fw/src/update
+# build id reported by VERSION: first 8 hex digits of the git commit (0 outside git)
+FW_ID := $(shell git -C $(ROOT) rev-parse --short=8 HEAD 2>/dev/null || echo 0)
+USER_FLAGS += -DMLC_FW_ID=0x$(FW_ID)U
 # DSP (Week 3) + on-target benchmark with the NumPy golden vectors
 APP_SRC += $(wildcard $(ROOT)/fw/src/dsp/*.c) dsp_bench.c
 APP_INC += -I $(ROOT)/fw/src/dsp -I $(ROOT)/fw/tests/dsp
