@@ -35,6 +35,8 @@ flowchart LR
 | Link throughput, clean | 46.9 kB/s goodput = 94 % of the protocol ceiling at 625 kbaud (was 32.0 kB/s before profiling-driven fixes) |
 | Selective repeat vs Go-Back-N | 0.1 % bit errors: 12.2 → 32.5 kB/s (×2.7); 0.3 %: 2.7 → 21.0 kB/s (×7.8); resends per bad frame 4.0 → 1.0 |
 | Reliability under injected faults | HIL suite 8/8 in every mode: 22,474 messages through 3,436 injected bit flips and byte drops, 0 lost / corrupt / reordered |
+| Firmware update over the link | 60,176-byte image written, CRC-32 verified and booted in 2.1 s end to end (36.8 kB/s, 0 retries); under 0.2 % injected bit flips 157 chunk retries, still PASS in 26.3 s |
+| Live dashboard | SR link under 0.1 / 0.3 / 1 % injected bit flips: 37.9 → 29.1 / 17.4 / ~3 kB/s goodput, 0 messages lost, back to UP when faults stop |
 | Link health | DOWN within 2 s of a pulled wire, DEGRADED under every fault case, UP again at full speed when faults stop |
 | Interrupt load | 14× fewer UART interrupts (361,984 → 25,220 per 5,000 messages); ISR share of CPU 50 % → 7 % |
 | CRC | table-driven CRC-16: 19,315 → 2,936 cycles per 72-byte frame (×6.5) |
@@ -328,7 +330,14 @@ the line (W=8), and SR reaches 68 % (W=16). With 5 % frame drops added it goes f
 It has buttons for traffic and bridge fault injection. It is served by the Python standard
 library, with no external scripts. Steps: [hw/BRINGUP.md](hw/BRINGUP.md) section 9.
 
-![Dashboard (software twin)](docs/media/dashboard_twin.png)
+**On the board** (SR, traffic on): 37.9 kB/s clean; 29.1 kB/s at 0.1 % bit flips, 17.4 kB/s at
+0.3 %, about 3 kB/s at 1 % (93 % of frames resent); 0 messages lost in every case, and back to UP
+when the faults stop. The board run found a dashboard bug: at 1 % flips a management reply timed
+out and stopped the monitor thread, so the page froze. It now records a "no reply" period and
+keeps going (twin regression test). Details and all screenshots:
+[results/week6_dashboard.md](results/week6_dashboard.md).
+
+![Dashboard on the board: traffic on, 0.3 % bit flips](docs/media/week6_dashboard_flips_0p3.png)
 
 ## Week 6 — firmware update over the link
 
@@ -364,7 +373,17 @@ no USB upload or bootloader keys. The steps:
 - Full-system simulation on the RTL covers UPDATE, the handover, the loader running from data
   RAM, the CRC-32 over instruction memory, the jump and the reboot into link mode. The simulated
   instruction memory is a ROM, so the writes themselves are covered by the host tests and the
-  board run (pending).
+  board run below.
+
+**On the board** ([results/week6_update.md](results/week6_update.md)):
+
+| Line | Transfer | Retries | End to end | Firmware id |
+|---|---|---|---|---|
+| clean | 60,176 B in 1.6 s (36.8 kB/s) | 0 | 2.1 s | 0x24fa91aa → 0xb0b00002, PASS |
+| 0.2 % injected bit flips | 60,176 B in 25.8 s (2.3 kB/s) | 157 | 26.3 s | 0xb0b00002 → 0x24fa91aa, PASS |
+
+![Firmware update over the link: clean and under bit flips](docs/media/week6_update_cli.png)
+![Board console: handover to the loader, reboot into link mode](docs/media/week6_update_console.png)
 
 ## Results
 
